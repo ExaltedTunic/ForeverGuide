@@ -41,7 +41,7 @@ function Model.load()
   local files = {
     "Data/Tuning", "Core/Distance", "Core/Regions", "Core/State", "Core/TravelRouter",
     "Core/Eligibility", "Core/Camps", "Core/Planner", "Core/Hysteresis",
-    "Data/Live/Manifest", "Data/Live/Zones", "Data/Live/Prereqs",
+    "Data/Live/Manifest", "Data/Live/Zones", "Core/Terrain", "Data/Live/Terrain", "Data/Live/Prereqs",
     "Data/Live/BridgeChains", "Data/Live/Dungeons", "Data/Live/TravelGraph",
     "Data/Live/Inns", "Data/Live/ItemSources",
   }
@@ -368,11 +368,44 @@ local function visit(state, zone)
   state.player.zoneId = zone
 end
 
+-- Charge the identical physical walk to both policies, including the walk
+-- after a hearth cast. The control can see actual elapsed time and cooldowns
+-- but never sees the mesh when choosing an itinerary.
+local function clockDelta(state, leg)
+  local meter = state.terrainMeter
+  if not meter or (leg.kind ~= "ground" and leg.kind ~= "hearth") then return 0 end
+  local fg, z, x, y = state.fg, leg.fromZoneId, leg.fromX, leg.fromY
+  local cast = 0
+  if leg.kind == "hearth" then
+    z,x,y = state.home.zoneId,state.home.x,state.home.y
+    cast = fg.Tuning.hearthCastSeconds or 10
+  end
+  if not x or not y or not leg.toX or not leg.toY or z ~= leg.toZoneId then return 0 end
+  local dims = fg.Data.zones.zone_dimensions
+  local d = fg.Distance.Yards(z,x,y,leg.toX,leg.toY,dims,fg.Tuning)
+  if not d or d < 10 then return 0 end
+  meter.walks = meter.walks + 1
+  local rows = fg.Data.terrain.walks[z]
+  if not rows then return 0 end
+  local speed = fg.TravelRouter.EffectiveGroundSpeed({
+    player=state.player, knownSpells=Inputs.riding(state)
+  }, fg.Tuning)
+  local seconds = fg.Terrain.Seconds({walks=rows,origins=dims[z].origins,
+    x_span=dims[z].x_span,y_span=dims[z].y_span},state.player.faction,x,y,leg.toX,leg.toY,speed,d)
+  if not seconds then return 0 end
+  meter.hits = meter.hits + 1
+  local delta = seconds + cast - (leg.seconds - (leg.penaltySeconds or 0))
+  meter.adjustment = meter.adjustment + delta
+  return delta
+end
+
 function Model.applyTravel(state, route)
   if route == nil or not route.reachable or route.totalSeconds == nil then return false end
-  local elapsed, castAt = 0, nil
+  local elapsed, castAt, adjustment = 0, nil, 0
   for _, leg in ipairs(route.legs or {}) do
-    local duration = math.max(0, (leg.seconds or 0) - (leg.penaltySeconds or 0))
+    local delta = clockDelta(state,leg)
+    adjustment = adjustment + delta
+    local duration = math.max(0, (leg.seconds or 0) - (leg.penaltySeconds or 0) + delta)
     if leg.kind == "hearth" then
       if castAt or state.hearthReadyAt > state.now + elapsed
           or state.home == nil then return false end
@@ -391,7 +424,7 @@ function Model.applyTravel(state, route)
   end
   -- A risk surcharge affects ranking, never the clock or cooldowns.
   local risk = route.penaltySeconds or 0
-  local seconds = math.max(0, route.totalSeconds - risk)
+  local seconds = math.max(0, route.totalSeconds - risk + adjustment)
   state.riskPenaltySeconds = (state.riskPenaltySeconds or 0) + risk
   state.now = state.now + seconds
   state.travelSeconds = state.travelSeconds + seconds

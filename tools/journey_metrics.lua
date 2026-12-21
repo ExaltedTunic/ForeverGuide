@@ -128,6 +128,19 @@ local function sameWork(first, second)
   return map(first) == map(second)
 end
 
+-- Intersect only complete quests with identical work and coordinates.
+-- This also supports fixed-basket comparisons across three or more orders.
+function Metrics.commonWork(reports)
+  local done = completedActions(assert(reports[1]))
+  for i = 2, #reports do
+    local other = completedActions(reports[i])
+    for id, list in pairs(done) do
+      if not other[id] or not sameWork(list,other[id]) then done[id] = nil end
+    end
+  end
+  return done
+end
+
 local function price(actions, basket, fg, character)
   local initial = fg.Data.quests[character.start]
   local from = { zoneId = initial.giver_zone_id, x = initial.giver_x, y = initial.giver_y }
@@ -281,7 +294,9 @@ function Metrics.compare(first, second, fg)
     interleavedChangePercent = percentage(a.interleavedSeconds, b.interleavedSeconds),
     sequentialChangePercent = percentage(a.sequentialSeconds, b.sequentialSeconds),
     pricingDataVersion = fg.Data.manifest.data_version,
+    terrainVersion = fg.Data.terrain and fg.Data.terrain.version,
   }
 end
 
+Metrics.sameInputs = sameInputs
 return Metrics

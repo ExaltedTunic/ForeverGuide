@@ -66,6 +66,7 @@ end
 
 function Eligibility.ForFaction(data, faction)
   if not data or (faction ~= "Alliance" and faction ~= "Horde") then return data end
+  data = data.terrainWorld or data
   data = originalByView[data] or data
   if not data.quests or not data.manifest then return data end
   local ids = faction == "Alliance" and data.manifest.faction_contacts
@@ -2630,6 +2631,7 @@ end
 
 local function buildCtx(snapshot, data, tuning)
   data = Eligibility.ForFaction(data, snapshot and snapshot.player and snapshot.player.faction)
+  if FG and FG.Terrain then data = FG.Terrain.Forecast(data) end
   local quests, prereqs, dungeons = resolveData(data)
   local logSet = {}
   -- Failed log quests (fix pass 18, capture F1): State carries
@@ -4476,6 +4478,7 @@ end
 -- so a frontier for an older snapshot keeps its original values.
 local function bridgeMaster(snapshot, data, tuning, sourceSet)
   data = Eligibility.ForFaction(data, snapshot and snapshot.player and snapshot.player.faction)
+  if FG and FG.Terrain then data = FG.Terrain.Forecast(data) end
   if tuning == nil then return nil, "tuning is required" end
   if positionDefaulted(snapshot) then
     return nil, "snapshot player has no position"
@@ -4967,6 +4970,7 @@ end
 
 function Eligibility.BuildFrontier(snapshot, data, tuning)
   data = Eligibility.ForFaction(data, snapshot and snapshot.player and snapshot.player.faction)
+  if FG and FG.Terrain then data = FG.Terrain.Forecast(data) end
   if snapshot == nil or data == nil then
     return nil, "snapshot and data are required"
   end

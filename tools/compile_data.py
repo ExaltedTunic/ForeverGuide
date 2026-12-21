@@ -4529,6 +4529,8 @@ class Compiler:
                 chunk_files.append(fname)
             manifest["quest_chunks"] = chunk_files
             outputs["Zones.lua"] = lua_live_file(header, zones_table, slot_name="zones")
+            # Clear any local mesh prices on every rebuild, even with new world inputs.
+            outputs["Terrain.lua"] = "-- No precomputed terrain walks in this build.\n"
             outputs["Inns.lua"] = inns_text
             outputs["UtilityNpcs.lua"] = utility_text
             outputs["Pets.lua"] = pets_text

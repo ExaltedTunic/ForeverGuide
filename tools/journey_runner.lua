@@ -28,6 +28,14 @@ local function run(fg, profile, target, observations, rate)
     "coverage and camp runs cannot be combined")
   local state = Model.newState(fg, observations)
   if rate then state.coverage = { xpPerHour = rate, gaps = {}, xp = 0, seconds = 0 } end
+  local control = arg[1] == "--terrain-control"
+  if control then
+    assert(fg.Data.terrain, "the control needs a terrain build")
+    for _, rect in pairs(fg.Data.zones.zone_dimensions) do rect.walks = nil end
+  end
+  if fg.Data.terrain then
+    state.terrainMeter = {version=fg.Data.terrain.version, control=control, walks=0, hits=0, adjustment=0}
+  end
   local runtime = Model.newRuntime(fg, state)
   local stall
   for iteration = 1, 6500 do
@@ -71,7 +79,9 @@ local function run(fg, profile, target, observations, rate)
   if state.player.level < target and stall == nil then
     stall = atStall(state, runtime, nil, "action bound reached")
   end
-  return Metrics.summarize(state, profile, target, stall)
+  local report = Metrics.summarize(state, profile, target, stall)
+  report.terrain = state.terrainMeter
+  return report
 end
 
 local function read(path)

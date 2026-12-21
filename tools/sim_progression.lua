@@ -7,7 +7,7 @@
 
 -- The default run covers fixed checkpoints. Use --journey for single-action
 -- progression through the production snapshot, commit and travel stack.
-if arg and (arg[1] == "--journey" or arg[1] == "--compare") then
+if arg and (arg[1] == "--journey" or arg[1] == "--compare" or arg[1] == "--terrain-control") then
   return dofile("tools/journey_runner.lua")
 end
 
@@ -20,6 +20,8 @@ local CORE_FILES = {
   "Addon/Core/Planner.lua",
   "Addon/Data/Live/Manifest.lua",
   "Addon/Data/Live/Zones.lua",
+  "Addon/Core/Terrain.lua",
+  "Addon/Data/Live/Terrain.lua",
   "Addon/Data/Live/Prereqs.lua",
   "Addon/Data/Live/BridgeChains.lua",
   "Addon/Data/Live/Dungeons.lua",

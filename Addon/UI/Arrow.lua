@@ -176,6 +176,7 @@ end
 function Arrow.RefreshTarget()
   if Arrow.frame == nil then return end
   if ForeverGuideDB and ForeverGuideDB.showArrow == false then
+    if FG.Navigation then FG.Navigation.Clear() end
     Arrow.frame:Hide()
     return
   end
@@ -228,6 +229,7 @@ function Arrow.RefreshTarget()
     local wp = FG.TravelRouter.ActiveWaypoint(route, playerPos)
     if isHearthLeg(route, wp) then
       activeTarget = nil
+      if FG.Navigation then FG.Navigation.Clear() end
       Arrow.frame:Hide()
       return
     end
@@ -251,6 +253,7 @@ function Arrow.RefreshTarget()
           dest.zoneId, dest.x, dest.y)
         if yards == nil then
           activeTarget = nil
+          if FG.Navigation then FG.Navigation.Clear() end
           Arrow.frame:Hide()
           return
         end
@@ -260,6 +263,7 @@ function Arrow.RefreshTarget()
         x = dest.x,
         y = dest.y,
         label = destLabel,
+        walk = wp.kind == "ground" or wp.kind == "zone_border",
       }
       setArrowTitle(destLabel or "Waypoint", FG.Theme.Colors.Gold)
       Arrow.frame:Show()
@@ -290,6 +294,7 @@ function Arrow.RefreshTarget()
       or step.travelMethod == "portal"
       or step.travelMethod == "teleport") then
     activeTarget = nil
+    if FG.Navigation then FG.Navigation.Clear() end
     Arrow.frame:Hide()
     return
   end
@@ -309,6 +314,7 @@ function Arrow.RefreshTarget()
         azone, ax, ay)
       if yards == nil then
         activeTarget = nil
+        if FG.Navigation then FG.Navigation.Clear() end
         Arrow.frame:Hide()
         return
       end
@@ -318,11 +324,13 @@ function Arrow.RefreshTarget()
       x = ax,
       y = ay,
       label = alabel,
+      walk = step.travelMethod == "ground",
     }
     setArrowTitle(alabel or "Objective", FG.Theme.Colors.Gold)
     Arrow.frame:Show()
   else
     activeTarget = nil
+    if FG.Navigation then FG.Navigation.Clear() end
     Arrow.frame:Hide()
   end
 end
@@ -341,12 +349,20 @@ function Arrow.UpdateHeading(smooth)
     pos.zoneId, pos.x, pos.y,
     activeTarget.zoneId, activeTarget.x, activeTarget.y)
 
+  if FG.Navigation then
+    local player = init.lastSnapshot and init.lastSnapshot.player
+    local routeYards, north, west = FG.Navigation.Aim(pos, activeTarget,
+      player and player.faction, GetTime and GetTime() or 0)
+    if routeYards then yards, dNorth, dWest = routeYards, north, west end
+  end
+
   if yards == nil then
     -- No directional vector (different continent / instance): hide cleanly
     -- instead of displaying a frozen upward-pointing arrow.
     targetAngle = nil
     displayAngle = nil
     nearArrival = false
+    if FG.Navigation then FG.Navigation.Clear() end
     Arrow.frame:Hide()
     return
   end

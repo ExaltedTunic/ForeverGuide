@@ -82,3 +82,70 @@ Both corrected quest-only runs on extended data stopped at 48 with 92,081 XP rem
 ### Limits
 
 These are model results. Both sides use the same assumed time per additional kill. A recorded spawn point does not establish respawn speed, access, phasing or actual killability for a specific character. Camps can perform worse in the game. A matched live leveling comparison still requires equivalent starting XP, class, gear, rest and group settings. Earlier journey numbers using implicit skills or starters are unsuitable baselines.
+
+## Terrain benchmarking
+
+Build the public travel package first. To reproduce the price selection, use the [navigation instructions](README.md#terrain-navigation) with a completed 1–60 strict journey generated **before** adding terrain. Preserve that seed for future builds. The build creates separate price tables for different inputs. The same map version, faction and price table must be used within a comparison.
+
+```sh
+lua tools/sim_progression.lua --terrain-control build/control.json strict 60 build/hunter.json
+lua tools/sim_progression.lua --journey build/terrain.json strict 60 build/hunter.json
+lua tools/sim_progression.lua --compare build/control.json build/terrain.json
+```
+
+The first run hides the price table during route selection. The clock charges the actual selected legs from the same table in both runs, including the walk after a hearth cast. Cooldowns advance on that clock. A control can therefore make different future choices from an old, flat-clock run. Check `terrain.version`, `terrain.hits`, `terrain.walks` and `terrain.adjustment` on the reports. Coverage counts same-zone ground legs and post-hearth walks of at least ten yards. The adjustment is the correction in seconds applied to the planner's quoted cost. Travel penalties affect route choice only.
+
+The worker calls Polestar's `Path.Find` with the fastest style, faction and directional endpoints converted through the pinned Wago map rectangles. It accepts paths whose endpoints are within 12 yards of the requested locations. It uses reported path yards and swim distance, capped at the total, with swimming at two thirds of base run speed. The assumed starting and ending floors are unknown offline. Mesh misses, search limits and points outside coverage retain the ordinary estimate. The default areas receive quest links, three nearby sites per stop and the nearest transport contact. The rest of the graph receives same-zone transfer pairs and connections from the seed. Ordered pairs, including reverse trips, are searched independently.
+
+Only the active walk uses frame-sliced navigation in the client. Complete local trip comparisons consider up to three eligible quest chains of three stops each, preserve prerequisite order and account for the final reward location. A single pickup can participate alongside held work. The next decision still depends on live log progress. Protected passes, sync and pins retain priority.
+
+After extracting the optional map package, verify both continents with the same Polestar source tree used to build it.
+
+```sh
+lua tools/test_navigation_pack.lua /path/to/Interface/AddOns /path/to/polestar
+```
+
+### Comparing three orders
+
+`lua tools/compare_trips.lua reference.json build/control.json build/terrain.json` reads a local reference order through 41 and at least two successful strict reports from the same world. The reference is JSON with an `actions` array of anonymous quest records containing `questId`, `kind`, `objectiveIndex`, `zoneId`, `x` and `y`. The comparator never loads executable guide code. Results list the reference first, then each input report in order.
+
+The comparator replays each strict run through 41 and intersects completed quests by identical action sets and locations. It replays the common work in each order under the same combat model. Travel starts at the character's home, holds the character at level 40 for pricing, enables faction-compatible flights and disables the hearthstone. It stops at the last shared action, which may differ between orders. Dropping unmatched actions creates artificial legs. This measures sequencing on a subset. It cannot predict the time difference between two live 1–60 runs.
+
+## ForeverGuide 0.4.0 terrain results
+
+In the solo Hunter simulation, the extended build reached level 60 **4h 15m 48s sooner**. The public build saved **16m 53s**. The matched RestedXP order was still **6h 44m 24s faster** on the common subset through 41.
+
+### Complete solo journeys
+
+The control uses the previous planner's ground estimates for decisions. Both versions pay for their chosen legs on the same terrain clock within each input set. Each run started a Night Elf Hunter at level 1 with Classic combat, 1× XP, no rest or riding and optional camps at 60 seconds per kill. All four strict runs reached 60 without recoveries. Times are hours, minutes and seconds, rounded independently from the raw clocks.
+
+| Inputs and policy | 1–60 | Travel | Quest-zone changes | All transitions | Turn-ins | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended control | 156:31:23 | 91:02:05 | 276 | 664 | 982 | 1,838 | 2,444 / 2,742 |
+| Extended 0.4.0 | 152:15:35 | 87:05:52 | 279 | 667 | 985 | 1,820 | 2,439 / 2,906 |
+| Public control | 156:33:11 | 87:43:40 | 248 | 579 | 983 | 2,039 | 2,468 / 2,704 |
+| Public 0.4.0 | 156:16:19 | 89:14:57 | 271 | 651 | 994 | 1,987 | 2,310 / 2,918 |
+
+| Levels | Extended control | Extended 0.4.0 | Public control | Public 0.4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| 1–41 | 57:49:20 | 56:08:04 | 58:22:28 | 57:26:10 |
+| 48–50 | 13:04:52 | 13:02:42 | 14:59:56 | 14:22:58 |
+| 59–60 | 9:50:08 | 9:50:08 | 9:50:08 | 9:50:08 |
+
+Extended travel fell by 3h 56m 13s. Public travel **rose by 1h 31m 16s** and more zone changes occurred on both builds. Faster quest and combat progress offset the public travel increase by a narrow margin. The public improvement of 0.18% is too small to establish a live advantage. The extended improvement was 2.72%. One deterministic run per configuration cannot establish a win under different drops, deaths, competition, prices or player execution.
+
+The public build used the pinned quest archive, Wago exports and crossings with no supplemental quest corrections. The extended world includes local reward, flight and quest inputs. The 0.3.3 strict route for each world supplied its own seed. Public table `88b51b6c1c32baa9` priced 10,022 of 11,690 directed requests. Extended table `5815248b1e7af19d` priced 9,957 of 11,642. Missing legs keep the ordinary estimate. Different hit rates can bias the result in either direction. In particular, the seed favors coverage of the control's trips.
+
+The initial experiment using sparse terrain prices for all speculative hub choices added 59 quest-zone changes and 4h 29m 13s on public inputs. It also broke 17 existing batching checks. The selected version uses consistent estimates for speculative hub, bridge and camp bids. Local trip comparisons and actual travel directions use the directed mesh prices where available. A larger local quest bonus proved less consistent across input sets and was excluded.
+
+### RestedXP order through 41
+
+The comparison keeps 295 complete shared quests with 948 matching actions and identical coordinates. Both ForeverGuide orders and the reference use the same evaluation-only table `4684a75631d34c03`. It adds direct local walks and approaches to transport nodes at zone changes from all three orders to the extended table. The evaluation priced 1,591 of 1,783 requested matched connections. Missing connections retain the same fallback for every order. Reference actions and evaluation-only prices stay outside the addon and repository.
+
+| Order | Within zones | Between zones | Quest work | Total | Quest-zone changes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RestedXP reference | 9:25:55 | 3:20:31 | 10:16:49 | 23:03:15 | 37 |
+| ForeverGuide control | 13:01:28 | 6:21:18 | 10:31:29 | 29:54:15 | 54 |
+| ForeverGuide 0.4.0 | 13:08:09 | 6:08:02 | 10:31:29 | 29:47:40 | 52 |
+
+The matched gap narrowed from 29.71% to **29.24%**, saving 6m 35s. Between-zone travel improved while within-zone travel grew by 6m 41s. Fixed level-40 travel, all compatible flights, no hearthstone and the removal of unmatched steps make this a test of ordering only. No matched live or full 1–60 RestedXP timing is available. The earlier 66-crossing figure used a different set of actions.

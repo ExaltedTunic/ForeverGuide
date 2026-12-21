@@ -11,6 +11,29 @@ This repository contains source code. The game needs the generated quest and tra
 3. Extract `build/ForeverGuide.zip` into the client's `Interface/AddOns` folder. Check that `Interface/AddOns/ForeverGuide/ForeverGuide.toc` exists, then restart the client or reload the UI.
 4. Use `/fg show` to open the guide and `/fg settings` to configure it. Use `/fg why <quest>` to inspect a routing decision. To pair, use `/fg sync <name>`. Use `/fg solo` to return to solo mode.
 
+### Terrain navigation
+
+Version 0.4.0 can build a standalone copy of the walking engine and maps from [Polestar Nav 0.5.1](https://github.com/Polestar-Guides/polestar/releases/tag/v0.5.1). You can use it without installing Polestar or playing with a partner. A regular build still works without the mesh.
+
+For the most coverage, first build the ordinary travel package as above, then collect a strict simulated journey. The following example uses a solo Alliance Hunter and a measured pace of 60 seconds per kill at optional camps. Save the following as `build/hunter.json` and substitute your own pace if known.
+
+```json
+{"character":"NightElfHunter","combat":"classic","campSeconds":60}
+```
+
+Run from the repository root with Git, Python 3.10+ and Lua 5.1 on PATH. The optional lua-zlib module speeds up decompression. Precomputation is CPU intensive. Subsequent builds reuse completed walks under `build/`.
+
+```sh
+lua tools/sim_progression.lua --journey build/seed.json strict 60 build/hunter.json
+python3 tools/build.py --download-navigation --terrain-journey build/seed.json
+```
+
+You can omit the journey flag to build the standard transport and local connections. For an offline build, replace `--download-navigation` with `--navigation-dir PATH` pointing at the unmodified v0.5.1 source checkout. The builder verifies the navigation code, maps, notices and offline decoder before running the worker. Use `--terrain-workers 2` to set the worker count. Use `--terrain-faction Horde` for a Horde price table. The default is Alliance. Pick extra quest areas using `--terrain-zones 10,11,33,148` or `--terrain-zones all`. The three defaults are Duskwood, Wetlands and Stranglethorn. The live arrow supports both factions on covered maps.
+
+Extract **both** `build/ForeverGuide.zip` and `build/ForeverGuide_Nav.zip` into `Interface/AddOns`. Confirm that `ForeverGuide`, `ForeverGuide_Nav`, `ForeverGuide_Nav_EK` and `ForeverGuide_Nav_Kalimdor` are sibling folders. Enable them at character selection and restart the client. The map packs load on demand. A rebuild without navigation clears the old price table.
+
+The planner compares distant offers on a common estimate so patchy map coverage cannot systematically favor unmeasured hubs. It uses directed terrain prices to compare local quest sequences, camp approaches and the walks connecting transport stops. The arrow follows bends in the current walk and can recalculate after a deviation. It keeps the quest target and committed transport itinerary intact. Missing maps, unreachable points and unknown paths keep the normal estimate or direct arrow. The client never moves your character automatically.
+
 ### Optional solo camps
 
 From level 41, you can ask the guide to compare quest trips with staying at a mob camp until the next level. Measure how many seconds you spend per kill, including movement between enemies, respawns and recovery. For example, if you earn 10 kills in 10 minutes, enter `/fg camps 60`. Use `/fg camps off` to resume quest-only routing. The setting lasts until logout or a UI reload.
@@ -73,6 +96,7 @@ lua tools/test_field_sweep.lua
 lua tools/test_local_returns.lua
 lua tools/test_trip_gaps.lua
 lua tools/test_camps.lua
+lua tools/test_terrain.lua
 ```
 
 See [benchmark results and observation inputs](BENCHMARKS.md) for the tested profiles, assumptions and limitations.

@@ -31,7 +31,20 @@ def main():
     crossings.add_argument("--download-crossings", action="store_true",
                            help="verify and import the pinned public Polestar crossing records")
     crossings.add_argument("--crossings", type=Path, help="verify and import a local crossings.json")
+    nav = parser.add_mutually_exclusive_group()
+    nav.add_argument("--navigation-dir", type=Path, help="use an unmodified Polestar 0.5.1 source tree")
+    nav.add_argument("--download-navigation", action="store_true", help="fetch and verify Polestar 0.5.1 via git")
+    parser.add_argument("--terrain-journey", type=Path, action="append", default=[],
+                        help="also precompute local alternatives from this strict journey")
+    parser.add_argument("--terrain-faction", choices=["Alliance","Horde"], default="Alliance")
+    parser.add_argument("--terrain-zones", default="10,11,33", help="area IDs or all")
+    parser.add_argument("--terrain-workers", type=int, default=2)
     args = parser.parse_args()
+    if args.terrain_journey and not (args.navigation_dir or args.download_navigation):
+        parser.error("terrain journeys require navigation")
+    if (args.navigation_dir or args.download_navigation) and not (
+            args.download_travel or args.travel_dir or (ROOT / INPUTS / "wago").is_dir()):
+        parser.error("navigation needs --travel-dir or --download-travel")
     xp = []
     if args.xp_corrections:
         if not args.xp_corrections.is_file():
@@ -70,6 +83,14 @@ def main():
     run("compile_data.py", "--input", world, "--hints", "tools/RouteHints.live.yaml",
         "--out-dir", "Addon/Data/Live", "--band", "1-60", "--live-chunks", "1000",
         "--report", "build/compile-report.txt", *xp)
+    if args.navigation_dir or args.download_navigation:
+        nav_args = (["--navigation-dir", args.navigation_dir.resolve()] if args.navigation_dir
+                    else ["--download-navigation"])
+        for path in args.terrain_journey:
+            nav_args.extend(["--terrain-journey", path.resolve()])
+        run("terrain.py", *nav_args, "--terrain-workers", str(args.terrain_workers),
+            "--terrain-faction", args.terrain_faction, "--terrain-zones", args.terrain_zones)
+        print("Local navigation addons ready at build/ForeverGuide_Nav.zip")
     with tempfile.TemporaryDirectory(dir=build) as stage:
         pack = Path(stage) / OUTPUT.name
         run("build_pack.py", "--out", pack)

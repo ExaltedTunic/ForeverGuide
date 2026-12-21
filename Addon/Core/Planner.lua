@@ -14420,6 +14420,71 @@ function schedule.contained(f,allowHearth)
   return true
 end
 
+-- Compare complete local trips before starting a new pass. Only the lead
+-- can be a pickup. All other work must already be available in the log.
+function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidates, credit)
+  local s, t = ctx.snapshot, ctx.tuning
+  local world = ctx.data.terrainWorld
+  local rect = world and world.zones.zone_dimensions[pos.zoneId]
+  if not rect or not rect.walks or not rect.walks[travellerFaction(ctx)]
+      or not ctx.batchVisits or ctx.carryTrip or ctx.tripSchedule or ctx.hasClassShortcuts
+      or not pos.x or not pos.y or not carryJob(lead) or lead.zoneId ~= pos.zoneId
+      or lead.travel <= t.tacticalDetourSeconds or lead.travelMethod ~= "ground"
+      or lead.quest.is_group or lead.quest.class_ids or blocked(lead) then return end
+  if lead.kind == "Accept" and (not schedule.contained(lead) or not capacity(lead)) then return end
+  local function stops(f)
+    local job = { f }
+    if f.kind == "TurnIn" then
+      if not f.logEntry or not f.logEntry.readyToTurnIn or earnsLevel(f,s.player)
+          or credit(f) > 0 then return end
+    elseif (f.logEntry and f.isField) or (f == lead and f.kind == "Accept") then
+      if not f.remainingPoints or #f.remainingPoints == 0 or #f.remainingPoints > 2 then return end
+      for _, point in ipairs(f.remainingPoints) do
+        if point.zoneId ~= pos.zoneId or not point.x or not point.y or point.dungeonId then return end
+        job[#job+1] = point
+      end
+      local last, q = job[#job], f.quest
+      if last.x ~= q.turnin_x or last.y ~= q.turnin_y then return end
+    else
+      return
+    end
+    return job
+  end
+  local first = stops(lead)
+  if not first then return end
+  local jobs = { first }
+  for _,entry in ipairs(s.questLog) do
+    local f = facts[entry.questId]
+    if f ~= lead and candidates[entry.questId] and carryJob(f) and f.logEntry
+        and f.zoneId == pos.zoneId and f.travelMethod == "ground" and not blocked(f)
+        and not f.quest.is_group and not f.quest.class_ids and not f.dropReserve then
+      local job = stops(f)
+      if job then
+        if #jobs == 3 then return end
+        jobs[#jobs+1] = job
+      end
+    end
+  end
+  if #jobs < 2 then return end
+  local legs = {}
+  local view = {player=s.player, flightPaths=ctx.flightPaths, knownSpells=s.knownSpells, hearthAvailable=false}
+  local function leg(a,b)
+    if samePoint(a,b) then return 0 end
+    if not legs[a] then legs[a]={} end
+    if not legs[a][b] then
+      local sec, mode, fx, risk = FG.TravelRouter.PriceLeg(a,b,view,world,t)
+      legs[a][b] = sec and not fx and (risk or 0)==0
+        and (mode=="ground" or mode=="flight") and sec or math.huge
+    end
+    return legs[a][b]
+  end
+  local best, gain = FG.Terrain.BestFirst(pos, jobs, leg, t.turnInReturnSweepMinSavingsSeconds or 10)
+  if best then
+    best.finishCamp, best.outingKind = true, "terrainTrip"
+    return circuitChoice(best, lead, gain)
+  end
+end
+
 -- A single board can fill the entire horizon with remote objectives.
 -- Compare a local delivery and its reward with the first outbound leg.
 -- The recipient must unlock further work and beat the outbound rate
@@ -19612,6 +19677,10 @@ while #ordered < maxSteps and #candidates > 0 do
       first = schedule.fieldSweep(facts[bestId], facts, pos, ctx, logCapacityAllows,
         exclusiveBlocked, curFreeLocal, turnInStalenessCredit, first) or first
     end
+    if not first and ctx.batchVisits and not turnInBlockProtected then
+      first = schedule.terrainTrip(facts[bestId], facts, pos, ctx, logCapacityAllows,
+        exclusiveBlocked, candidateSet, turnInStalenessCredit)
+    end
     if first and not exclusiveBlocked(first) then
       bestId = first.questId
       bestTier = tierOf(first, pos, nearLocalPos, nearPartnerPos, blockActive)
@@ -19700,6 +19769,7 @@ end
 function Planner.Plan(snapshot, frontier, data, tuning)
   if FG and FG.Eligibility and FG.Eligibility.ForFaction then
     data = FG.Eligibility.ForFaction(data, snapshot and snapshot.player and snapshot.player.faction)
+    if FG.Terrain then data = FG.Terrain.Forecast(data) end
   end
   local prepared, prepareErr =
     preparePlanInputs(snapshot, frontier, data, tuning)

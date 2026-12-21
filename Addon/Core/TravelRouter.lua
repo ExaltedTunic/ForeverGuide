@@ -675,7 +675,7 @@ end
 -- Ground pricing, per-axis zone dimensions (fix pass 9 Wave B,
 -- F07). Extended in fix pass 57 with optional speed override from
 -- EffectiveGroundSpeed.
-local function groundSeconds(zoneId, x1, y1, x2, y2, factor, tuning, dims, speed)
+local function groundSeconds(zoneId, x1, y1, x2, y2, factor, tuning, dims, speed, faction)
   local xSpan = tuning.mapUnitYards * 100
   local ySpan = xSpan
   local rect = dims ~= nil and dims[zoneId] or nil
@@ -686,6 +686,11 @@ local function groundSeconds(zoneId, x1, y1, x2, y2, factor, tuning, dims, speed
   local dxYards = (x2 - x1) / 100 * xSpan
   local dyYards = (y2 - y1) / 100 * ySpan
   local dist = math.sqrt(dxYards * dxYards + dyYards * dyYards)
+  if rect and rect.walks and factor == tuning.groundFactorOpen then
+    local seconds = FG.Terrain.Seconds(rect, faction, x1, y1, x2, y2,
+      speed or tuning.groundSpeedYardsPerSecond or 7, dist)
+    if seconds then return seconds end
+  end
   local spd = speed or tuning.groundSpeedYardsPerSecond or 7
   return dist * factor / spd
 end
@@ -1548,7 +1553,7 @@ local function sameZoneGroundBound(gen, faction, flightSet, boundKey,
   local factor = groundFactorFor(zoneId,
     dungeonAreaSet(gen.dungeons), tuning)
   local ground = groundSeconds(zoneId, fromPos.x, fromPos.y,
-    toPos.x, toPos.y, factor, tuning, dims, speed)
+    toPos.x, toPos.y, factor, tuning, dims, speed, faction)
   local zoneList = gen.zoneNodes[zoneId]
   if zoneList == nil then
     -- No node with coordinates in the zone: the graph has no
@@ -1567,10 +1572,10 @@ local function sameZoneGroundBound(gen, faction, flightSet, boundKey,
     local node = zoneList[i]
     if nodeAllowed(node, faction) then
       local entry = groundSeconds(zoneId, fromPos.x, fromPos.y,
-        node.x, node.y, factor, tuning, dims, speed)
+        node.x, node.y, factor, tuning, dims, speed, faction)
       if minEntry == nil or entry < minEntry then minEntry = entry end
       local exit = groundSeconds(zoneId, node.x, node.y,
-        toPos.x, toPos.y, factor, tuning, dims, speed)
+        toPos.x, toPos.y, factor, tuning, dims, speed, faction)
       if minExit == nil or exit < minExit then minExit = exit end
     end
   end
@@ -2006,9 +2011,9 @@ end
 -- from its cost, so route accounting can report it as
 -- what it is instead of as travel time; the cost itself
 -- is unchanged and Dijkstra sees the identical figure.
-local function emitWalkPair(adj, aId, a, bId, b, walk, penalty)
+local function emitWalkPair(adj, aId, a, bId, b, walk, penalty, reverse)
   -- Two services at the same point require no additional exposure.
-  if penalty > 0 and a.x == b.x and a.y == b.y then walk, penalty = 0, 0 end
+  if penalty > 0 and a.x == b.x and a.y == b.y then walk, penalty, reverse = 0, 0, 0 end
   adj[aId][#adj[aId] + 1] = {
     to = bId, cost = walk, kind = "ground", penalty = penalty or 0,
     fromPos = { zoneId = a.zone_id, x = a.x, y = a.y },
@@ -2016,7 +2021,7 @@ local function emitWalkPair(adj, aId, a, bId, b, walk, penalty)
     label = "Walk to " .. tostring(bId),
   }
   adj[bId][#adj[bId] + 1] = {
-    to = aId, cost = walk, kind = "ground", penalty = penalty or 0,
+    to = aId, cost = reverse or walk, kind = "ground", penalty = penalty or 0,
     fromPos = { zoneId = b.zone_id, x = b.x, y = b.y },
     toPos = { zoneId = a.zone_id, x = a.x, y = a.y },
     label = "Walk to " .. tostring(aId),
@@ -2048,8 +2053,11 @@ local function emitWalkPairsAllPairs(adj, nodeIds, nodes, faction,
         if a.zone_id == b.zone_id and b.x ~= nil and b.y ~= nil
             and nodeAllowed(b, faction) then
           local walk = groundSeconds(a.zone_id, a.x, a.y, b.x, b.y,
-            pairFactor, tuning, zoneDims, effSpeed) + lethalWalk
-          emitWalkPair(adj, aId, a, bId, b, walk, lethalWalk)
+            pairFactor, tuning, zoneDims, effSpeed, faction) + lethalWalk
+          local rect = zoneDims and zoneDims[a.zone_id]
+          local reverse = rect and rect.walks and groundSeconds(a.zone_id, b.x, b.y,
+            a.x, a.y, pairFactor, tuning, zoneDims, effSpeed, faction) + lethalWalk
+          emitWalkPair(adj, aId, a, bId, b, walk, lethalWalk, reverse)
           emitted = emitted + 2
         end
       end
@@ -2105,9 +2113,12 @@ local function emitWalkPairsIndexed(adj, nodeIds, nodes, faction,
           if b.x ~= nil and b.y ~= nil
               and nodeAllowed(b, faction) then
             local walk = groundSeconds(a.zone_id, a.x, a.y,
-              b.x, b.y, pairFactor, tuning, zoneDims, effSpeed)
+              b.x, b.y, pairFactor, tuning, zoneDims, effSpeed, faction)
               + lethalWalk
-            emitWalkPair(adj, aId, a, bId, b, walk, lethalWalk)
+            local rect = zoneDims and zoneDims[a.zone_id]
+            local reverse = rect and rect.walks and groundSeconds(a.zone_id, b.x, b.y,
+              a.x, a.y, pairFactor, tuning, zoneDims, effSpeed, faction) + lethalWalk
+            emitWalkPair(adj, aId, a, bId, b, walk, lethalWalk, reverse)
             emitted = emitted + 2
           end
         end
@@ -2469,11 +2480,12 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
   -- graph route is settled, in both the priceOnly return and
   -- the materialized return.
   local sameZoneGroundLeg = nil
+  local faction = travellerFaction(snapshot, fromPos)
   local sameZoneGroundSecs = nil
   if fromPos.zoneId == destPos.zoneId then
     sameZoneGroundSecs = groundSeconds(fromPos.zoneId, fromPos.x,
       fromPos.y, destPos.x, destPos.y, factorFor(fromPos.zoneId),
-      tuning, zoneDims, effSpeed)
+      tuning, zoneDims, effSpeed, faction)
     sameZoneGroundLeg = {
       kind = "ground",
       fromZoneId = fromPos.zoneId,
@@ -2510,7 +2522,6 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
     if not nodeIds then nodeIds = sortedNodeIds(nodes) end
     return nodeIds
   end
-  local faction = travellerFaction(snapshot, fromPos)
   local START = "__START__"
   local DEST = "__DEST__"
 
@@ -2544,7 +2555,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
           and node.zone_id == fromPos.zoneId and node.x ~= nil and node.y ~= nil then
         local walk = groundSeconds(node.zone_id, fromPos.x, fromPos.y,
           node.x, node.y, factorFor(node.zone_id), tuning, zoneDims,
-          effSpeed)
+          effSpeed, faction)
         adj[START][#adj[START] + 1] = {
           to = nid,
           cost = walk,
@@ -2561,7 +2572,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
       if hearthLoc.zoneId == destPos.zoneId then
         local walk = groundSeconds(hearthLoc.zoneId, hearthLoc.x,
           hearthLoc.y, destPos.x, destPos.y, factorFor(hearthLoc.zoneId),
-          tuning, zoneDims, effSpeed)
+          tuning, zoneDims, effSpeed, faction)
         adj[START][#adj[START] + 1] = {
           to = DEST,
           cost = hearthCast + walk,
@@ -2577,7 +2588,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
             and node.zone_id == hearthLoc.zoneId and node.x ~= nil and node.y ~= nil then
           local walk = groundSeconds(hearthLoc.zoneId, hearthLoc.x,
             hearthLoc.y, node.x, node.y, factorFor(hearthLoc.zoneId),
-            tuning, zoneDims, effSpeed)
+            tuning, zoneDims, effSpeed, faction)
           adj[START][#adj[START] + 1] = {
             to = nid,
             cost = hearthCast + walk,
@@ -2597,7 +2608,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
           and node.zone_id == destPos.zoneId and node.x ~= nil and node.y ~= nil then
         local walk = groundSeconds(node.zone_id, node.x, node.y,
           destPos.x, destPos.y, factorFor(node.zone_id), tuning,
-          zoneDims, effSpeed)
+          zoneDims, effSpeed, faction)
         adj[nid][#adj[nid] + 1] = {
           to = DEST,
           cost = walk,
@@ -2860,14 +2871,14 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
       local node = nodes[nid]
       entries[#entries + 1] = { id = nid, walk = groundSeconds(
         node.zone_id, fromPos.x, fromPos.y, node.x, node.y,
-        factorFor(node.zone_id), tuning, zoneDims, effSpeed) }
+        factorFor(node.zone_id), tuning, zoneDims, effSpeed, faction) }
     end
     local exits = {}
     for _, nid in ipairs(sigEntry.byZone[destPos.zoneId] or {}) do
       local node = nodes[nid]
       exits[#exits + 1] = { id = nid, walk = groundSeconds(
         node.zone_id, node.x, node.y, destPos.x, destPos.y,
-        factorFor(node.zone_id), tuning, zoneDims, effSpeed) }
+        factorFor(node.zone_id), tuning, zoneDims, effSpeed, faction) }
     end
     if #entries == 0 or #exits == 0 then return nil end
     local distFull = {}
@@ -3001,7 +3012,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
           and node.zone_id == fromPos.zoneId and node.x ~= nil and node.y ~= nil then
         local walk = groundSeconds(node.zone_id, fromPos.x, fromPos.y,
           node.x, node.y, factorFor(node.zone_id), tuning, zoneDims,
-          effSpeed)
+          effSpeed, faction)
         adj[START][#adj[START] + 1] = {
           to = nid,
           cost = walk,
@@ -3017,7 +3028,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
     if hearthLoc.zoneId == destPos.zoneId then
       local walk = groundSeconds(hearthLoc.zoneId, hearthLoc.x,
         hearthLoc.y, destPos.x, destPos.y, factorFor(hearthLoc.zoneId),
-        tuning, zoneDims, effSpeed)
+        tuning, zoneDims, effSpeed, faction)
       adj[START][#adj[START] + 1] = {
         to = DEST,
         cost = hearthCast + walk,
@@ -3033,7 +3044,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
           and node.zone_id == hearthLoc.zoneId and node.x ~= nil and node.y ~= nil then
         local walk = groundSeconds(hearthLoc.zoneId, hearthLoc.x,
           hearthLoc.y, node.x, node.y, factorFor(hearthLoc.zoneId),
-          tuning, zoneDims, effSpeed)
+          tuning, zoneDims, effSpeed, faction)
         adj[START][#adj[START] + 1] = {
           to = nid,
           cost = hearthCast + walk,
@@ -3053,7 +3064,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
           and node.zone_id == destPos.zoneId and node.x ~= nil and node.y ~= nil then
         local walk = groundSeconds(node.zone_id, node.x, node.y,
           destPos.x, destPos.y, factorFor(node.zone_id), tuning,
-          zoneDims, effSpeed)
+          zoneDims, effSpeed, faction)
         local list = {
           {
             to = DEST,

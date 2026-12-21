@@ -1486,9 +1486,10 @@ local function composeSameZoneHearthRoute(fromPos, step, snap)
     local eff = FG.TravelRouter.EffectiveGroundSpeed(snap, tuning)
     if type(eff) == "number" and eff > 0 then walkSpeed = eff end
   end
-  local seconds = tuning.hearthCastSeconds
-    + yards * tuning.groundFactorOpen
-      / walkSpeed
+  local rect = dims and dims[step.zoneId]
+  local walk = rect and rect.walks and FG.Terrain.Seconds(rect, snap.player and snap.player.faction,
+    hearth.x, hearth.y, step.x, step.y, walkSpeed, yards)
+  local seconds = tuning.hearthCastSeconds + (walk or yards * tuning.groundFactorOpen / walkSpeed)
   -- The composition must still beat the router's ground
   -- answer by the save threshold (fix pass 47): a player who
   -- walked most of the way before this recompute landed
