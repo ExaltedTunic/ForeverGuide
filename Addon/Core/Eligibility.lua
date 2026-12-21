@@ -26,7 +26,7 @@ local Eligibility = {}
 -- Live data is immutable. Share the ordinary quest records, and copy
 -- only the records with separate Alliance contacts or suppliers.
 -- The cache follows the input tree and never mutates the raw records.
-local sourceData, allianceData
+local sourceData, allianceData, hordeData
 local originalByView = setmetatable({}, {__mode="k"})
 local function shallowCopy(t)
   local out = {}
@@ -34,18 +34,48 @@ local function shallowCopy(t)
   return out
 end
 
-function Eligibility.ForFaction(data, faction)
-  if not data then return data end
-  if data == allianceData then
-    if faction == "Horde" then return sourceData end
-    return data
+local function applyStops(original, changes)
+  local q = shallowCopy(original)
+  local giver, reward = changes.giver, changes.turnin
+  if giver then
+    q.giver_npc_id, q.giver_npc_name, q.giver_entity_name = giver.npc_id, giver.name, giver.name
+    q.giver_zone_id, q.giver_x, q.giver_y = giver.zone_id, giver.x, giver.y
+    q.has_giver_coords = giver.x ~= nil and giver.y ~= nil
+    if giver.unplaced then q.source_unavailable = true end
+    if giver.zone_id and original.zone_id == original.giver_zone_id then q.zone_id = giver.zone_id end
+    if q.cluster_id then q.cluster_id = "contact_" .. tostring(giver.npc_id) .. "_" .. q.cluster_id end
   end
-  if faction == "Horde" then return originalByView[data] or data end
-  if faction ~= "Alliance" or not data.quests or originalByView[data] then return data end
-  local ids = data.manifest and data.manifest.faction_contacts
-  local vendors = data.manifest and data.manifest.faction_vendors
-  if not ids and not vendors then return data end
-  if sourceData == data then return allianceData end
+  if reward then
+    q.turnin_npc_id, q.turnin_npc_name = reward.npc_id, reward.name
+    q.turnin_zone_id, q.turnin_x, q.turnin_y = reward.zone_id, reward.x, reward.y
+    if reward.unplaced then q.source_unavailable = true end
+    q.has_objective_coords = false
+    for i, o in ipairs(original.objectives or {}) do
+      if o.kind == "talk" and o.zone_id == original.turnin_zone_id
+          and o.x == original.turnin_x and o.y == original.turnin_y then
+        if q.objectives == original.objectives then q.objectives = shallowCopy(original.objectives) end
+        o = shallowCopy(o)
+        o.zone_id, o.x, o.y, o.notes = reward.zone_id, reward.x, reward.y, reward.name
+        q.objectives[i] = o
+      end
+      if o.x and o.y then q.has_objective_coords = true end
+    end
+  end
+  return q
+end
+
+function Eligibility.ForFaction(data, faction)
+  if not data or (faction ~= "Alliance" and faction ~= "Horde") then return data end
+  data = originalByView[data] or data
+  if not data.quests or not data.manifest then return data end
+  local ids = faction == "Alliance" and data.manifest.faction_contacts
+  local vendors = faction == "Alliance" and data.manifest.faction_vendors
+  local stops = data.manifest.faction_stops
+  if not ids and not vendors and not stops then return data end
+  if sourceData == data then
+    if faction == "Alliance" and allianceData then return allianceData end
+    if faction == "Horde" and hordeData then return hordeData end
+  end
   local view = shallowCopy(data)
   view.quests = shallowCopy(data.quests)
   for _,id in ipairs(ids or {}) do
@@ -72,6 +102,11 @@ function Eligibility.ForFaction(data, faction)
       end
     end
   end
+  for _,id in ipairs(stops or {}) do
+    local original = view.quests[id]
+    local changes = original and original.faction_stops and original.faction_stops[faction]
+    if changes then view.quests[id] = applyStops(original, changes) end
+  end
   for _,id in ipairs(vendors or {}) do
     local original = view.quests[id]
     if original then
@@ -92,7 +127,10 @@ function Eligibility.ForFaction(data, faction)
     end
   end
   originalByView[view] = data
-  if data.manifest.immutable_data then sourceData, allianceData = data, view end
+  if data.manifest.immutable_data then
+    if sourceData ~= data then sourceData, allianceData, hordeData = data, nil, nil end
+    if faction == "Alliance" then allianceData = view else hordeData = view end
+  end
   return view
 end
 

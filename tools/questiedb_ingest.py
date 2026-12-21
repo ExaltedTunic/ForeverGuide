@@ -2965,7 +2965,7 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
     npc_names = {}
     npc_ranks = {}
     combat_levels = {}
-    flight_masters = {}
+    flight_masters, possible_masters = {}, {}
     innkeepers = {}
     # Fix pass 12 utility classes, collected in the same full
     # decode loop for the same reason as the innkeepers above:
@@ -3154,14 +3154,17 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
                 if isinstance(max_level, int) else None,
                 "friendly_faction": friendly_faction,
             }
-        # Flight masters: the Forever enum's FLIGHT_MASTER bit
-        # only (see FLIGHT_MASTER_NPC_FLAG). Bit 8192 is
-        # STABLEMASTER in this flavor and never identifies a
-        # flight master here.
-        if flags & FLIGHT_MASTER_NPC_FLAG:
+        # Trust the Forever flight-master bit. A missing flag field
+        # requires separate corroboration by the client taxi graph.
+        # A stable master can never qualify through its title.
+        provisional = (wago_dir and not flight_links_path and row.get(15) is None
+                       and subname in ("Flight Master", "Flight Mistress")
+                       and friendly_faction in ("A", "H", "AH"))
+        if flags & FLIGHT_MASTER_NPC_FLAG or provisional:
             pos = first_spawn(sp, row.get(9))
             if pos is not None:
-                flight_masters[nid] = {
+                masters = possible_masters if provisional else flight_masters
+                masters[nid] = {
                     "npc_id": nid,
                     "name": name or ("Flight Master %d" % nid),
                     "zone_id": pos[0],
@@ -3337,6 +3340,28 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
             if quest_supported is not None else supported_zones,
             normalize_zone_fn=normalize_zone)
         return pos, npc_id
+
+    def contact_for_side(pair, selected, side, zone, allowed):
+        # Only override positive evidence of an opposing contact. Unknown
+        # faction and item drops do not prove that an NPC is a quest giver.
+        if not selected or npc_identity.get(selected, {}).get(
+                "friendly_faction") != ("H" if side == "A" else "A"):
+            return None
+        candidates = []
+        for nid in as_field_map(pair).get(1) or []:
+            if npc_identity.get(nid, {}).get("friendly_faction") not in (side, "AH"):
+                continue
+            pos = first_spawn(npc_spawns.get(nid), zone, allowed, normalize_zone)
+            if not _is_genuine_pos(pos) or not _zone_supported(pos[0], allowed, normalize_zone):
+                continue
+            zid = normalize_zone(pos[0])
+            if zid and zid > 0:
+                candidates.append((zid != zone, nid, zid, pos[1], pos[2]))
+        if not candidates:
+            return {"unplaced": True}
+        _, nid, zid, x, y = min(candidates)
+        return dict(npc_id=nid, name=npc_names.get(nid), zone_id=zid,
+                    x=round(x, 2), y=round(y, 2))
 
     quest_records = []
     ingest_warnings = []
@@ -3743,6 +3768,18 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
             "is_group": is_group,
             "source_version": source_version,
         }
+        for side, label in (("A", "Alliance"), ("H", "Horde")):
+            if faction not in ("Both", label):
+                continue
+            for field, role, nid in ((2, "giver", giver_npc), (3, "turnin", turnin_npc)):
+                if not nid or (field == 2 and giver_kind != "npc"):
+                    continue
+                pair = q.get(field)
+                if nid not in (as_field_map(pair).get(1) or []):
+                    continue
+                alt = contact_for_side(pair, nid, side, pref_zone, quest_supported)
+                if alt:
+                    qrec.setdefault("faction_stops", {}).setdefault(label, {})[role] = alt
         # Only straightforward same-contact hand-ins. Leave deliveries
         # with a field task, escort, initial quest item or event alone.
         if (giver_kind == "npc" and giver_npc and giver_npc == turnin_npc
@@ -3811,12 +3848,15 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
     travel_nodes = list(STATIC_TRANSIT_NODES)
     fm_nodes_by_continent = {"EK": [], "Kalimdor": []}
     seen_fm_zones = {}
-    for nid in sorted(flight_masters):
-        fm = flight_masters[nid]
+    provisional_nodes = []
+    for nid in sorted(flight_masters.keys() | possible_masters.keys()):
+        fm = flight_masters.get(nid) or possible_masters[nid]
         zid = normalize_zone(fm["zone_id"]) or fm["zone_id"]
         fac = fm["faction"] or "AH"
         key = (zid, fac)
-        if key in seen_fm_zones:
+        # Separate towns in a zone can have different flight masters.
+        # The DB2 matcher resolves them by faction and position.
+        if (not wago_data or flight_links_path) and key in seen_fm_zones:
             continue
         seen_fm_zones[key] = True
         node_id = "fm_%d" % nid
@@ -3831,6 +3871,9 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
             "requires": [nid],
             "faction": normalize_travel_faction(fac),
         }
+        if nid in possible_masters:
+            provisional_nodes.append(node)
+            continue
         travel_nodes.append(node)
         if zid in EK_ZONES:
             fm_nodes_by_continent["EK"].append(node)
@@ -3863,6 +3906,10 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
             "game_build": src.get("game_build"),
             "fetched": src.get("fetched"),
         }
+    elif wago_data:
+        flight_edges = taxi_data.public_flights(wago_data, travel_nodes, provisional_nodes)
+        travel_edges.extend(flight_edges)
+        print("Matched %d directional flights to flight masters." % len(flight_edges))
     else:
         # No verified network was supplied. A pair of friendly flight
         # masters does not establish that a flight exists between them.
@@ -4204,7 +4251,7 @@ def main():
     parser.add_argument(
         "--flight-links", default=None,
         help="Path to a transcribed flight links JSON document; without "
-             "it the graph omits flight edges.")
+             "it the graph uses paid DB2 paths when available.")
     parser.add_argument(
         "--wago-dir", default=None,
         help="Directory holding the four wago.tools DB2 CSV "

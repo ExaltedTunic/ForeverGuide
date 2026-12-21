@@ -1431,6 +1431,7 @@ class Compiler:
             if raw.get("giver_kind") in ("npc", "object", "item")
             else None,
             "giver_entity_name": raw.get("giver_entity_name"),
+            "faction_stops": raw.get("faction_stops"),
             "min_level_known": bool(raw.get("min_level_known", True)),
             "required_skill": self._opt_pair(
                 raw, "required_skill", qid, "skill_id"),
@@ -3352,6 +3353,8 @@ class Compiler:
             table["is_group"] = True
         if quest.get("sort_id") is not None:
             table["sort_id"] = quest["sort_id"]
+        if quest.get("faction_stops"):
+            table["faction_stops"] = quest["faction_stops"]
         if quest["giver_npc_id"] is not None:
             table["giver_npc_id"] = quest["giver_npc_id"]
         if quest.get("giver_npc_name") is not None:
@@ -4489,6 +4492,9 @@ class Compiler:
             # (side_tables payload key).
             "in_data_version": True,
         }
+        stops = sorted(qid for qid, row in tables["quests"].items() if row.get("faction_stops"))
+        if stops:
+            manifest["faction_stops"] = stops
         contacts = sorted(qid for qid, row in tables["quests"].items()
                           if "alliance_contact" in row)
         if contacts:

@@ -1,6 +1,7 @@
 -- Offline journey adapter. Production State and Init own snapshots, horizon
 -- commitment, Hysteresis, and the published travel route.
 local Model = {}
+local Inputs = dofile("tools/journey_inputs.lua")
 local combat
 -- Benchmark profile. Level 1 uses the repository fixture. Levels 22,
 -- 37 and 38 use the Forever probe anchors in the Pass 0 notes.
@@ -48,6 +49,7 @@ function Model.load()
   for _, name in ipairs(files) do
     assert(loadfile("Addon/" .. name .. ".lua"))("ForeverGuide", fg)
   end
+  fg.journeyBase = fg.Data
   return fg
 end
 
@@ -69,7 +71,9 @@ local function validate(fg, options)
   for key, map in pairs(options) do
     if key == "combat" then
       assert(map == "classic" or map == "kills" or map == "single", "unknown combat model")
-    elseif key ~= "character" then
+    elseif key ~= "character" and key ~= "ridingLevel" and key ~= "epicRidingLevel"
+        and key ~= "inventory" and key ~= "dropPct" and key ~= "alternateSources"
+        and key ~= "rideSeconds" then
       assert(key == "professions" or key == "starterSeconds" or key == "killXp"
         or key == "dropXp" or key == "reputations" or key == "objectiveSeconds",
         "unknown journey observation: " .. tostring(key))
@@ -109,6 +113,8 @@ end
 function Model.newState(fg, options)
   if options then validate(fg, options) end
   local character = Model.character(options)
+  local inventory = Inputs.inventory(options)
+  fg.Data = Inputs.world(fg.journeyBase or fg.Data, options)
   if fg.Eligibility and fg.Eligibility.ForFaction then
     fg.Data = fg.Eligibility.ForFaction(fg.Data, character.faction)
   end
@@ -132,7 +138,7 @@ function Model.newState(fg, options)
     and fg.Regions.RegionOf(home.zoneId, fg.Data) or nil
   return {
     modeledFights = 0, sharedFights = 0, modeledDropXp = 0, modeledKillXp = 0,
-    observations = options, professions = professions, skipped = skipped,
+    observations = options, inventory = inventory, professions = professions, skipped = skipped,
     reputations = reputations, observedDropXp = 0, observedKillXp = 0, acquisitionSeconds = 0,
     fg = fg, now = 0, log = {}, held = {}, completed = {}, flightPaths = {},
     player = {
@@ -183,7 +189,7 @@ function Model.resolveAction(state, viewer, snapshot, step, route)
       -- replacement with the router and the same unavailable hearth.
       local fg = state.fg
       local groundRoute = fg.TravelRouter.SolveRoute(snapshot.player, action,
-        { player = snapshot.player, flightPaths = snapshot.flightPaths,
+        { player = snapshot.player, flightPaths = snapshot.flightPaths, knownSpells = snapshot.knownSpells,
           hearthAvailable = false }, fg.Data, fg.Tuning)
       return action, groundRoute
     end
@@ -225,6 +231,8 @@ function Model.newRuntime(fg, state)
       player.hearthAvailable = player.hearthCooldownSeconds == 0
       return player
     end,
+    GetKnownSpells = function() return Inputs.riding(state), false end,
+    GetCarriedItems = function() return state.inventory end,
     GetLivePlayerPosition = function() return state.player end,
     GetCompletedQuestIds = function() return state.completed end,
     GetQuestLogSnapshot = function() return state.log end,
@@ -305,7 +313,7 @@ function Model.teachNearbyFlight(state)
   if best == nil then return false end
   local destination = { zoneId = best.zone_id, x = best.x, y = best.y }
   local route = fg.TravelRouter.SolveRoute(player, destination,
-    { player = player, flightPaths = state.flightPaths, hearthAvailable = false },
+    { player = player, flightPaths = state.flightPaths, knownSpells = Inputs.riding(state), hearthAvailable = false },
     fg.Data, fg.Tuning)
   if not Model.applyTravel(state, route) then return false end
   player.x, player.y = best.x, best.y
@@ -454,11 +462,13 @@ function Model.applyQuestAction(state, step)
       state.now = state.now + cost
       state.acquisitionSeconds = state.acquisitionSeconds + cost
     end
-    entry = { questId = id, objectives = {} }
+    entry = { questId = id, objectives = {}, readyToTurnIn = true }
     for i, objective in ipairs(quest.objectives or {}) do
-      entry.objectives[i] = { need = objective.count, have = 0, finished = false }
+      local have = Inputs.reserve(state.inventory, objective)
+      local done = have > 0 and have == objective.count
+      entry.objectives[i] = { need = objective.count, have = have, finished = done }
+      if not done then entry.readyToTurnIn = false end
     end
-    entry.readyToTurnIn = #entry.objectives == 0
     state.held[id] = entry
     state.log[#state.log + 1] = entry
   elseif kind == "TurnIn" then

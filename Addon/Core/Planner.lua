@@ -4572,6 +4572,10 @@ for _, fact in ipairs(ordered) do
     why = "Pick this up on the way back to turn in " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "unlockDelivery" then
     why = "Turn this in first to unlock a delivery near " .. quests[fact.circuitQuestId].name .. "."
+  elseif fact.outingKind == "fieldCircuit" then
+    why = "Do this stop first to avoid doubling back for " .. quests[fact.circuitQuestId].name .. "."
+  elseif fact.outingKind == "nearReward" then
+    why = "Turn this in on the way to " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "fieldSweep" then
     why = "Finish this objective before returning to turn in " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "sharedDrop" then
@@ -6071,15 +6075,16 @@ local function exactScore(clusterId)
       end
       local fDen = fact.completion + (fact.remainingTravelWeight or 0)
       -- An isolated pickup can force another trip out. Estimate that
-      -- exposure from the inbound price. Share it with other local
-      -- work and waive it for a batch or when already carrying work.
+      -- exposure from the inbound price. Other local offers can
+      -- share that cost, but they only remove it for a reward here.
+      -- A delivery out of the zone still requires a separate leg.
       -- Older offers have less time at full XP. Do not make them
       -- wait for a second pickup that may never arrive.
       if ctx.forecastVisits and visitOffers and #snapshot.questLog == 0
           and fact.kind == "Accept" and fact.zoneId ~= player.zoneId
           and fact.quest.level and fact.quest.level > player.level - tuning.visitBatchLevelGap then
         local count = visitOffers[fact.zoneId] or 0
-        if count < tuning.visitBatchMinOffers then
+        if count < tuning.visitBatchMinOffers or fact.quest.turnin_zone_id ~= fact.zoneId then
           fDen = fDen + fact.travel / (1 + count)
         end
       end
@@ -15049,6 +15054,99 @@ function schedule.unlockDelivery(lead, ready, pos, ctx, leg, direct, credit)
   end
 end
 
+-- Three independent, final field jobs. Two pay at the same camp.
+-- Price all six orders to that camp and the remaining reward, with
+-- identical work, before committing to the first field objective.
+function schedule.threeFields(lead, work, pos, t, leg, direct)
+  local a, b, c = work[1], work[2], work[3]
+  local function pay(f) return f.remainingPoints[1] end
+  if samePoint(pay(a), pay(c)) then b, c = c, b
+  elseif samePoint(pay(b), pay(c)) then a, c = c, a
+  elseif not samePoint(pay(a), pay(b)) then return end
+  if samePoint(pay(a), pay(c)) or (lead ~= a and lead ~= b and lead ~= c) then return end
+  local function route(first, second, third, price)
+    return price(pos, first) + price(first, second) + price(second, third)
+      + price(third, pay(a)) + price(pay(a), pay(c))
+  end
+  local old, best, cost = math.huge, nil, math.huge
+  for _, f in ipairs(work) do
+    for _, g in ipairs(work) do
+      if f ~= g then
+        local h = (f ~= a and g ~= a and a) or (f ~= b and g ~= b and b) or c
+        if f == lead then
+          old = math.min(old, route(f, g, h, direct))
+        else
+          local total = route(f, g, h, leg)
+          if total < cost or (total == cost and best and f.questId < best.questId) then
+            best, cost = f, total
+          end
+        end
+      end
+    end
+  end
+  if old < math.huge and best and old - cost >= t.outingFieldMinSavingsSeconds
+      and best.travel < lead.travel then
+    best.finishCamp, best.outingKind = true, "fieldCircuit"
+    return circuitChoice(best, lead, old - cost)
+  end
+end
+
+-- A reward at one of the two camps can float ahead of field work
+-- during the final ordering pass. Compare both remaining orders with
+-- a visit to that camp now. Both alternatives pay the remote reward.
+function schedule.finishCircuit(lead, work, ready, pos, t, leg, direct, credit)
+  local hub = ready[1]
+  if lead ~= hub and not (lead.isField and hub.travel < lead.travel) then return end
+  local a, b = work[1], work[2]
+  if not samePoint(a.remainingPoints[1], hub) then a, b = b, a end
+  local last = b.remainingPoints[1]
+  if not samePoint(a.remainingPoints[1], hub) or samePoint(last, hub) then return end
+  local function cost(start, f, g, price)
+    return price(start, f) + price(f, g) + price(g, hub) + price(hub, last)
+  end
+  local old = direct(pos, hub) + math.min(cost(hub, a, b, direct), cost(hub, b, a, direct))
+  local ab, ba = cost(pos, a, b, leg), cost(pos, b, a, leg)
+  local saved = old - math.min(ab, ba) - credit(hub)
+  if old < math.huge and saved >= t.turnInReturnSweepMinSavingsSeconds then
+    local first = ab <= ba and a or b
+    first.finishCamp, first.outingKind = true, "fieldCircuit"
+    return circuitChoice(first, hub, saved)
+  end
+end
+
+-- A single distant reward can split a short job at the current
+-- camp or a pair of field objectives that both pay at the far camp.
+function schedule.beforeReturn(lead, work, pos, t, leg, direct, credit)
+  if lead.travel < t.carryPickupSeconds then return end
+  local f, g = work[1], work[2]
+  local split, joint
+  if #work == 1 then
+    local pay = f.remainingPoints[1]
+    if f.travel > t.tacticalDetourSeconds or leg(pos, pay) > t.protectedPickupDetourSeconds then return end
+    split = direct(pos, lead) + direct(lead, f) + direct(f, pay)
+    joint = leg(pos, f) + leg(f, pay) + leg(pay, lead)
+  elseif #work == 2 then
+    if f.travel > g.travel or (f.travel == g.travel and f.questId > g.questId) then f, g = g, f end
+    local pay, other = f.remainingPoints[1], g.remainingPoints[1]
+    if leg(lead, pay) > t.tacticalDetourSeconds or leg(lead, other) > t.tacticalDetourSeconds
+        or leg(f, g) > t.carryPickupSeconds then return end
+    -- Give the split trip its best field order and a free walk
+    -- between the two nearby reward contacts.
+    local function finish(first, last)
+      return direct(lead, first) + direct(first, last) + math.min(direct(last, pay), direct(last, other))
+    end
+    split = direct(pos, lead) + math.min(finish(f, g), finish(g, f))
+    joint = leg(pos, f) + leg(f, g) + leg(g, lead) + leg(lead, pay) + leg(pay, other)
+  else
+    return
+  end
+  local saved = split - joint - credit(lead)
+  if split < math.huge and saved >= t.outingFieldMinSavingsSeconds then
+    f.finishCamp, f.outingKind = true, "fieldSweep"
+    return circuitChoice(f, lead, saved)
+  end
+end
+
 -- A distant ready reward can move ahead of unfinished field work
 -- during ordering polish. Compare complete trips to the same last
 -- hand-in before allowing that return. Choose one step and recalculate
@@ -15095,11 +15193,52 @@ function schedule.fieldSweep(lead, facts, pos, ctx, capacity, blocked, slots, cr
   end
   if (#work == 0 and #ready < 2) or #work > t.horizonMaxNextSteps + 1 or #ready > t.horizonMaxNextSteps then return end
   local nearby = lead.travel <= t.protectedPickupDetourSeconds
-  if nearby and #ready < 3 then return end
   local leg, direct = carryPrice(ctx, {})
+  -- A delivery at the next camp can jump ahead of the hand-in
+  -- here during ordering polish. Include the trip back to this NPC.
+  if #work == 2 and #ready == 0 and #s.questLog == 2 then
+    local a, b = work[1], work[2]
+    if a.travel > b.travel then a, b = b, a end
+    if a.kind == "Interact" and b.kind == "Interact" and samePoint(a, a.remainingPoints[1])
+        and samePoint(b, b.remainingPoints[1]) and a.travel <= t.protectedPickupDetourSeconds
+        and b.travel >= t.carryPickupSeconds and (lead == a or lead == b) then
+      local old = direct(pos, b) + direct(b, a)
+      local saved = old - leg(pos, a) - leg(a, b)
+      if old < math.huge and saved >= t.outingFieldMinSavingsSeconds then
+        a.finishCamp, a.outingKind = true, "fieldCircuit"
+        return circuitChoice(a, b, saved)
+      end
+    end
+  end
+  if nearby and #ready < 3 then return end
+  if lead.kind == "TurnIn" and #work == 1 and #ready == 1 and #s.questLog == 2 then
+    local f = work[1]
+    if f.kind == "Interact" and samePoint(f, f.remainingPoints[1]) and f.travel > lead.travel
+        and lead.xpValue > f.xpValue and leg(lead, f) >= t.carryPickupSeconds then
+      local split = direct(pos, f) + direct(f, lead)
+      local joined = leg(pos, lead) + leg(lead, f)
+      local gain = split - joined
+      if split < math.huge and gain >= t.outingFieldMinSavingsSeconds then
+        lead.finishCamp, lead.outingKind = true, "nearReward"
+        return circuitChoice(lead, f, gain)
+      end
+    end
+  end
+  if #work == 2 and #ready == 1 and #s.questLog == 3 then
+    local first = schedule.finishCircuit(lead, work, ready, pos, t, leg, direct, credit)
+    if first then return first end
+  end
+  if #ready == 1 and lead == ready[1] then
+    local first = schedule.beforeReturn(lead, work, pos, t, leg, direct, credit)
+    if first then return first end
+  end
   if #ready == 0 then
     if lead.isField and lead.travelMethod == "ground"
         and slots > t.questLogTightSlots + t.tripFreeSlots then
+      if #work == 3 and #s.questLog == 3 then
+        local first = schedule.threeFields(lead, work, pos, t, leg, direct)
+        if first then return first end
+      end
       return schedule.fieldUnlock(lead, work, pos, ctx, leg, direct)
         or schedule.fieldPickup(lead, work, facts, pos, ctx, capacity, blocked, leg, direct)
         or schedule.betweenDeliveries(lead, work, facts, pos, ctx, capacity, blocked, leg, direct)
@@ -15222,6 +15361,34 @@ function schedule.passingBatch(lead, facts, pos, ctx, capacity, blocked, slots, 
     if ctx.readyBatch then return end
   end
 
+  -- An outbound letter can be picked up before a local round trip.
+  -- Require room for both and price the same final recipient either way.
+  if ctx.priceVisits and ctx.combatBids and not protected and #s.questLog == 0
+      and lead.kind == "Accept" and lead.zoneId == pos.zoneId and lead.travelMethod == "ground"
+      and lead.travel > t.tacticalDetourSeconds and lead.travel <= t.carryPickupSeconds
+      and schedule.contained(lead) and #lead.remainingPoints == 2
+      and samePoint(lead, lead.remainingPoints[2]) and capacity(lead) and not blocked(lead) then
+    local leg, direct = carryPrice(ctx, {})
+    local best, saving
+    for _, f in pairs(facts) do
+      if f ~= lead and f.zoneId == pos.zoneId and f.travelMethod == "ground"
+          and schedule.offer(f) and f.travel <= t.protectedPickupDetourSeconds
+          and #f.remainingPoints == 2 and f.remainingPoints[1].zoneId ~= pos.zoneId
+          and samePoint(f.remainingPoints[1], f.remainingPoints[2]) and capacity(f) and not blocked(f) then
+        local recipient = f.remainingPoints[1]
+        local old = direct(pos, lead) + direct(lead, f) + direct(f, recipient)
+        local saved = old - leg(pos, f) - leg(f, lead) - leg(lead, recipient)
+        if old < math.huge and saved >= t.turnInReturnSweepMinSavingsSeconds
+            and (not best or saved > saving or (saved == saving and f.questId < best.questId)) then
+          best, saving = f, saved
+        end
+      end
+    end
+    if best then
+      best.finishCamp, best.outingKind, best.outingWitness = true, "passingBatch", lead.questId
+      return circuitChoice(best, lead, saving)
+    end
+  end
   local offers
   local approach = ctx.forecastVisits and t.carryPickupSeconds or t.tacticalDetourSeconds
   for _, f in pairs(facts) do
@@ -15247,7 +15414,36 @@ function schedule.passingBatch(lead, facts, pos, ctx, capacity, blocked, slots, 
   for i = 1, math.min(room, #offers) do
     local f = offers[i]
     local cost = leg(pos, f) + leg(f, lead) - lead.travel
-    if cost <= limit and (not best or cost < extra
+    -- A short pickup before a delivery can cover the exact mob
+    -- and coordinates of an unfinished task. Keep the normal detour
+    -- cap and do not infer that either objective has been completed.
+    local budget = limit
+    if cost > limit and protected and ctx.priceVisits and ctx.combatBids and lead.kind == "Interact"
+        and lead.logEntry and lead.zoneId == pos.zoneId and lead.travelMethod == "ground"
+        and f.travel <= t.protectedPickupDetourSeconds and cost <= t.tacticalDetourSeconds
+        and schedule.contained(f) then
+      for _, entry in ipairs(s.questLog) do
+        local job = facts[entry.questId]
+        if carryJob(job) and job.isField and job.logEntry and not blocked(job)
+            and (job.kind == "Collect" or job.kind == "Kill") and schedule.sameTarget(job, f) then
+          -- A single shared target does not pay for unrelated
+          -- collections elsewhere. Require every field stop to be
+          -- close to the held objective, excluding the final reward.
+          local localWork = true
+          for j = 1, #f.remainingPoints - 1 do
+            if leg(job, f.remainingPoints[j]) > t.tacticalDetourSeconds then
+              localWork = false
+              break
+            end
+          end
+          if localWork then
+            budget = t.tacticalDetourSeconds
+            break
+          end
+        end
+      end
+    end
+    if cost <= budget and (not best or cost < extra
         or cost == extra and f.questId < best.questId) then
       best, extra = f, cost
     end

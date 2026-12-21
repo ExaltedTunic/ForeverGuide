@@ -215,11 +215,19 @@ class TaxiData:
             }
         self.taxi_paths = {}
         self.paths_by_pair = defaultdict(list)
+        self.public_pairs = set()
         for row in read_csv_rows(paths["TaxiPath"]):
             pid = int(row["ID"])
             pair = (int(row["FromTaxiNode"]), int(row["ToTaxiNode"]))
             self.taxi_paths[pid] = pair
             self.paths_by_pair[pair].append(pid)
+            if int(row.get("Cost") or 0) > 0:
+                self.public_pairs.add(pair)
+        # Some scheduled connections are free in both directions.
+        # A one-way free transport does not establish a taxi route.
+        self.paid_pairs = self.public_pairs.copy()
+        self.public_pairs.update((a, b) for a, b in self.paths_by_pair
+                                 if a != b and (b, a) in self.paths_by_pair)
         nodes_by_path = defaultdict(list)
         for row in read_csv_rows(paths["TaxiPathNode"]):
             if not row.get("Delay") or int(row["Delay"]) < 0:
@@ -421,3 +429,69 @@ class TaxiData:
 def load_taxi_data(wago_dir):
     """Load the four wago CSVs from a directory into a TaxiData."""
     return TaxiData(wago_dir)
+
+
+def public_flights(data, nodes, provisional=()):
+    """Match paid and reciprocal free taxi paths to known, faction-compatible masters.
+
+    Use the master's own zone rectangle. Several overlapping rectangles can
+    contain the same taxi point. The 80 yard cap tolerates displaced landing
+    pads, while rejecting a different town or an unplaced master.
+    """
+    rects = data.zone_rects()
+    positions = []
+    pending = {n["node_id"] for n in provisional}
+    paid_stops = {a for a, b in data.paid_pairs if (b, a) in data.paid_pairs} if pending else set()
+    for node in [*nodes, *provisional]:
+        rect = rects.get(node.get("zone_id"))
+        if node.get("kind") != "flight" or not rect:
+            continue
+        side = {"Alliance": 1, "Horde": 2, "Both": 3}.get(node.get("faction"), 0)
+        pos = percent_to_world(rect, node["x"], node["y"])
+        positions.append((node, rect.map_id, side, pos))
+    endpoints = {}
+    for tid, taxi in sorted(data.taxi_nodes.items()):
+        mask = taxi["flags"] & 3
+        if not mask or taxi["name_lang"].startswith("zzOLD"):
+            continue
+        candidates, nearby = [], []
+        for node, continent, side, point in positions:
+            if continent != taxi["continent_id"] or not mask & side:
+                continue
+            distance = math.hypot(point[0] - taxi["pos"][0], point[1] - taxi["pos"][1])
+            if node["node_id"] in pending:
+                # A title alone cannot add a master. Require a unique
+                # close spawn and a paid round trip on the client map.
+                if tid in paid_stops and distance <= 25 and side == mask:
+                    nearby.append((node, side))
+            elif distance <= 80:
+                candidates.append((node, side & mask))
+        if not candidates:
+            candidates = nearby
+        if len(candidates) == 1:
+            endpoints[tid] = candidates[0]
+    edges = []
+    for a, b in sorted(data.public_pairs):
+        if a not in endpoints or b not in endpoints:
+            continue
+        origin, src = endpoints[a]
+        destination, dest = endpoints[b]
+        side = src & dest
+        if (not side or origin is destination or
+                data.taxi_nodes[a]["continent_id"] != data.taxi_nodes[b]["continent_id"]):
+            continue
+        seconds = data.duration_between_taxi_nodes(a, b)
+        if seconds is None or seconds < 1:
+            continue
+        for node, tid in ((origin, a), (destination, b)):
+            name = data.taxi_nodes[tid]["point_name"]
+            aliases = node.setdefault("location_aliases", [])
+            if name and name not in aliases:
+                aliases.append(name)
+        edges.append(dict(kind="flight", from_node_id=origin["node_id"],
+                          to_node_id=destination["node_id"], requires=[],
+                          faction={1: "Alliance", 2: "Horde", 3: "Both"}[side],
+                          cost_seconds=int(math.floor(seconds + 0.5))))
+    used = {e[key] for e in edges for key in ("from_node_id", "to_node_id")}
+    nodes.extend(n for n in provisional if n["node_id"] in used)
+    return edges

@@ -140,5 +140,48 @@ check(a[3].questId == 95975 and a[3].stepKind == "TurnIn" and a[3].circuitQuestI
   "collect the near reward before the two in town")
 check(#s.log == 0 and s.completed[95121] and s.completed[95118] and s.completed[95975]
   and seconds < 760, "complete the Riverglades trip in one return")
+-- Three final objectives, two reward camps. Handing in the first
+-- collection immediately sends the player back over the same path.
+a, snaps, s, seconds = play(5,27,15895,11,49.8,18.26,{98245,98246,98072},{})
+check(a[1].questId == 98246 and a[2].questId == 98245 and a[3].questId == 98072,
+  "complete the Wetlands field circuit before retrieving the rewards")
+check(s.completed[98245] and s.completed[98246] and s.held[98072].readyToTurnIn and seconds < 900,
+  "reach the same Wetlands reward camp with all three collections finished")
+
+a, snaps, s, seconds = play(6,31,14051,405,54.86,26.13,{186,-97284,1439},{1440})
+check(a[1].questId == 1439 and a[2].stepKind == "TurnIn" and a[3].questId == 1440,
+  "finish the Desolace collection at the current camp before leaving")
+check(s.completed[1439] and s.completed[1440] and s.completed[97284] and seconds < 250,
+  "combine the two Desolace deliveries")
+
+a, snaps, s, seconds = play(11,39,43816,33,34.4,62.52,{-606,600,209},{95384,607})
+check(a[1].questId == 600 and a[2].questId == 209 and a[5].questId == 606,
+  "clear both field jobs before returning to Booty Bay")
+check(#s.log == 0 and s.completed[607] and s.completed[95384] and seconds < 2650,
+  "finish all five Stranglethorn rewards in one return")
+
+-- The letter starts at our feet. Taking it on the way back forces
+-- a second visit to this camp after the local job is done.
+a, snaps, s, seconds = play(6,29,27807,267,51.89,58.68,{},{98059,563},{562,555,98071})
+check(a[1].questId == 563 and a[2].questId == 98059 and a[4].stepKind == "TurnIn",
+  "carry the Hillsbrad letter through the local loop")
+check(s.completed[563] and s.completed[98059] and seconds < 630,
+  "deliver the letter after finishing the local job")
+
+-- Finish the short follow-up first, then share kills with a collection
+-- already in the log. Leave the delivery in the log until it is on route.
+a, snaps, s, seconds = play(17,38,56492,16591,74.17,17.18,{-95988,95059},
+  {95957,95975,95121,95118,95983,96063},{94928})
+check(a[1].questId == 95988 and a[4].questId == 95957 and a[4].stepKind == "TurnIn",
+  "clear the Riverglades hand-ins before the long delivery")
+check(a[7].questId == 95118 and a[7].stepKind == "Accept" and a[8].questId == 95059,
+  "pick up the matching kill objective while passing its giver")
+check(#s.log == 0 and s.completed[95059] and s.completed[95118] and s.completed[95121]
+  and s.completed[95975] and seconds < 1700, "finish the Riverglades circuit with all six rewards")
+-- One of the collection targets matches the held kill quest,
+-- but the two other collections would send us across Duskwood.
+a = play(1,22,1200,10,73.54,46.82,{174,163,164,165,96139,56},{101})
+check(a[1].questId == 96139 and a[1].stepKind == "Collect",
+  "a scattered collection cannot use the shared-target detour allowance")
 print("Trip gaps", passed, failed)
 assert(failed == 0)
