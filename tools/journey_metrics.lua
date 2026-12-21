@@ -60,10 +60,14 @@ function Metrics.summarize(state, profile, target, stall)
     milestones[tostring(level)] = seconds
   end
   local completed, levels = state.completedCount, state.player.level - 1
+  local changes = 0
+  for i=2,#state.actions do
+    if state.actions[i-1].zoneId ~= state.actions[i].zoneId then changes = changes + 1 end
+  end
   local samples = state.logSamples
   local emptyRevisit = state.wasRevisit and not state.visitHasWork and 1 or 0
   return {
-    observations = state.observations, coverage = state.coverage,
+    observations = state.observations, coverage = state.coverage, camps = state.camps,
     combat = state.observations and state.observations.combat and {
       fights = state.modeledFights, shared = state.sharedFights,
       killXp = state.modeledKillXp, dropXp = state.modeledDropXp,
@@ -75,6 +79,9 @@ function Metrics.summarize(state, profile, target, stall)
     tuningVersion = fg.Tuning.version, profile = profile, targetLevel = target,
     level = state.player.level, completedQuests = completed,
     actions = state.actions, milestones = milestones, chainRoots = satellite,
+    -- A multi-kill task can continue past the requested level. Keep the
+    -- action clock for replay and report the actual crossing separately.
+    targetSeconds = state.milestoneSeconds[target], questZoneChanges = changes,
     modeledSeconds = state.now, travelSeconds = state.travelSeconds,
     riskPenaltySeconds = state.riskPenaltySeconds or 0,
     zoneTransitions = state.zoneTransitions,
@@ -220,7 +227,16 @@ local function compareLevels(first, second)
 end
 
 function Metrics.compare(first, second, fg)
-  assert(sameInputs(first.observations, second.observations),
+  -- Timing of a camp recommendation is a planner choice. Its price,
+  -- like every character input, must still match across runs.
+  local function inputs(report)
+    local result = {}
+    for k,v in pairs(report.observations or {}) do
+      if k ~= "campFallbackOnly" then result[k] = v end
+    end
+    return result
+  end
+  assert(sameInputs(inputs(first), inputs(second)),
     "compare the same journey observations and character")
   local character = Model.character(first.observations)
   assert(first.schema == 1 and second.schema == 1, "unsupported journey schema")

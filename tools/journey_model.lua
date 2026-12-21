@@ -40,7 +40,7 @@ function Model.load()
   local fg = {}
   local files = {
     "Data/Tuning", "Core/Distance", "Core/Regions", "Core/State", "Core/TravelRouter",
-    "Core/Eligibility", "Core/Planner", "Core/Hysteresis",
+    "Core/Eligibility", "Core/Camps", "Core/Planner", "Core/Hysteresis",
     "Data/Live/Manifest", "Data/Live/Zones", "Data/Live/Prereqs",
     "Data/Live/BridgeChains", "Data/Live/Dungeons", "Data/Live/TravelGraph",
     "Data/Live/Inns", "Data/Live/ItemSources",
@@ -69,7 +69,12 @@ end
 
 local function validate(fg, options)
   for key, map in pairs(options) do
-    if key == "combat" then
+    if key == "campSeconds" then
+      assert(options.combat == "classic" and type(map) == "number"
+        and map >= fg.Tuning.objectiveSecondsPerKill and map <= 600, "expected seconds per kill")
+    elseif key == "campFallbackOnly" then
+      assert(options.campSeconds and type(map) == "boolean", "expected camp comparison mode")
+    elseif key == "combat" then
       assert(map == "classic" or map == "kills" or map == "single", "unknown combat model")
     elseif key ~= "character" and key ~= "ridingLevel" and key ~= "epicRidingLevel"
         and key ~= "inventory" and key ~= "dropPct" and key ~= "alternateSources"
@@ -111,7 +116,14 @@ local function validate(fg, options)
 end
 
 function Model.newState(fg, options)
-  if options then validate(fg, options) end
+  -- A fresh benchmark character has no trained professions or acquired
+  -- starters. Keep these assumptions in the report and off the caller's table.
+  local profile = {}
+  for k, v in pairs(options or {}) do profile[k] = v end
+  if profile.professions == nil then profile.professions = {} end
+  if profile.starterSeconds == nil then profile.starterSeconds = {} end
+  options = profile
+  validate(fg, options)
   local character = Model.character(options)
   local inventory = Inputs.inventory(options)
   fg.Data = Inputs.world(fg.journeyBase or fg.Data, options)
@@ -123,14 +135,10 @@ function Model.newState(fg, options)
   for id, standing in pairs(options and options.reputations or {}) do
     reputations[tonumber(id)] = standing
   end
-  if options and options.professions then
-    for id, rank in pairs(options.professions) do professions[tonumber(id)] = rank end
-  end
-  if options and options.starterSeconds then
-    for id, quest in pairs(fg.Data.quests) do
-      if quest.giver_kind == "item" and not options.starterSeconds[tostring(id)] then
-        skipped[id] = true
-      end
+  for id, rank in pairs(options.professions) do professions[tonumber(id)] = rank end
+  for id, quest in pairs(fg.Data.quests) do
+    if quest.giver_kind == "item" and options.starterSeconds[tostring(id)] == nil then
+      skipped[id] = true
     end
   end
   local home = { zoneId = start.giver_zone_id, x = start.giver_x, y = start.giver_y }
@@ -199,7 +207,7 @@ end
 
 function Model.newRuntime(fg, state)
   local v = state.observations
-  if v and (v.objectiveSeconds or v.killXp or v.dropXp or v.starterSeconds) then
+  if v and (v.objectiveSeconds or v.killXp or v.dropXp or next(v.starterSeconds or {})) then
     fg.Tuning.soloObservations = {
       race = state.player.race, class = state.player.class,
       killXp = v.killXp, dropXp = v.dropXp, objectiveSeconds = v.objectiveSeconds, starterSeconds = v.starterSeconds,
@@ -239,6 +247,7 @@ function Model.newRuntime(fg, state)
     GetDataVersions = function() return fg.Data.manifest.data_version, fg.Tuning.version end,
     GetTimeSeconds = function() return state.now end,
     GetPartnerState = function() return nil end,
+    GetGroupMemberCount = function() return 0 end,
     IsInDungeonInstance = function() return false end,
     SetPartnerState = function() end,
     GetDungeonModes = function() return {} end,
@@ -256,6 +265,8 @@ function Model.newRuntime(fg, state)
   fg.Viewer = nil
   assert(loadfile("Addon/Core/Init.lua"))("ForeverGuide", fg)
   event(nil, "ADDON_LOADED", "ForeverGuide")
+  fg.Init.campSeconds = v and v.campSeconds
+  fg.Init.campFallbackOnly = v and v.campFallbackOnly
   event(nil, "PLAYER_ENTERING_WORLD", true, false)
   event(nil, "QUEST_LOG_UPDATE")
 
@@ -396,12 +407,13 @@ function Model.canApply(state, step)
   if quest == nil then return false, "unknown quest" end
   local entry = state.held[step.questId]
   if step.stepKind == "Accept" then
-    if state.skipped and state.skipped[step.questId] then
+    if quest.giver_kind == "item" and not (state.observations and state.observations.starterSeconds
+        and state.observations.starterSeconds[tostring(step.questId)] ~= nil) then
       return false, "item starter unconfirmed"
     end
+    if state.skipped and state.skipped[step.questId] then return false, "pickup skipped" end
     local skill = quest.required_skill
-    if skill and skill.skill_id and state.observations and state.observations.professions
-        and (state.professions[skill.skill_id] or 0) < (skill.value or 0) then
+    if skill and skill.skill_id and (state.professions[skill.skill_id] or 0) < (skill.value or 0) then
       return false, "profession requirement not met"
     end
     if entry or state.completed[step.questId] then return false, "pickup already done" end
@@ -447,6 +459,33 @@ function Model.coverExhaustion(state, event, rate)
   c.xp, c.seconds = c.xp + xp, c.seconds + seconds
   state.now = state.now + seconds
   award(state, xp)
+  return true
+end
+
+-- A camp is a separate, paid activity. No log objective, item or quest
+-- completion is inferred. Stop on the first kill that earns the level.
+function Model.applyCamp(state, camp, route)
+  local p = state.player
+  if not camp or not state.observations or state.observations.campSeconds ~= camp.seconds
+      or #state.log > 0 or camp.level ~= p.level or not p.xpMax or p.xpMax - p.xp ~= camp.xpNeeded
+      or camp.xp <= 0 or camp.fights ~= math.ceil(camp.xpNeeded / camp.xp)
+      or not route or (route.method ~= "ground" and route.method ~= "flight")
+      or (route.penaltySeconds or 0) > 0 then return false end
+  local q = state.fg.Data.quests[camp.source]
+  local o = q and q.objectives[camp.index]
+  if not o or not o.camp_spawns or o.zone_id ~= camp.zoneId or o.x ~= camp.x or o.y ~= camp.y
+      or camp.xp ~= state.fg.Eligibility.SoloKillXp(p.level,o.mob_min_level)
+      or not Model.applyTravel(state, route) then return false end
+  p.zoneId, p.x, p.y = camp.zoneId, camp.x, camp.y
+  local log = state.camps or {fights=0, xp=0, seconds=0, visits={}}
+  state.camps = log
+  log.visits[#log.visits+1] = camp
+  log.fights = log.fights + camp.fights
+  log.xp = log.xp + camp.xp * camp.fights
+  log.seconds = log.seconds + camp.fights * camp.seconds
+  state.now = state.now + camp.fights * camp.seconds
+  state.visitHasWork, state.regionVisitHasWork = true, true
+  award(state, camp.xp * camp.fights)
   return true
 end
 

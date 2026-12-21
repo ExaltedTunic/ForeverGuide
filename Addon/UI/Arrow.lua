@@ -201,7 +201,7 @@ function Arrow.RefreshTarget()
   local init = FG.Init
   local route = init and init.activeRoute
   local playerPos = init and init.lastPlayerPos
-  local step = init and init.committedHorizon and init.committedHorizon.currentStep
+  local step = init and init.committedHorizon and (init.committedHorizon.currentStep or init.committedHorizon.camp)
 
   -- Fix pass 66: a consolidated block step keeps one identity
   -- across objective re-picks (fix pass 63), so the committed

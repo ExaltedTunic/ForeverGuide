@@ -13,11 +13,11 @@ lua tools/sim_progression.lua --journey build/level41.json strict 41 build/hunte
 lua tools/sim_progression.lua --journey build/level60.json strict 60 build/hunter.json
 ```
 
-Use `NightElfDruid` or `OrcHunter` to check another starting profile. Strict runs stop when no executable step remains. They never insert grinding XP or force a replan to get through a stall. Partner play is optional. Duo scenarios have separate regression checks.
+Use `NightElfDruid` or `OrcHunter` to check another starting profile. Strict runs stop when no executable step remains. The profile above allows quest work only. Explicitly enabling camps adds routed kills charged at the specified pace. Neither mode forces a replan to get through a stall. Partner play is optional. Duo scenarios have separate regression checks.
 
 ## Optional observations
 
-Use only observations you can support. Omitted inputs retain the original simulation assumptions. These overrides affect the local journey process. They do not change the installed addon's data or settings.
+Use only observations you can support. A fresh profile now has no professions or item starters unless explicitly supplied. This corrects earlier benchmarks that allowed unverified skills and unpaid item starters. These overrides affect the local journey process. They do not change the installed addon's data or settings.
 
 | JSON key | Meaning |
 | --- | --- |
@@ -27,53 +27,58 @@ Use only observations you can support. Omitted inputs retain the original simula
 | `alternateSources` | One-based index in the compiled item's outdoor `drop_points`, keyed by `questID:objectiveIndex`. This substitutes a location, clearing the original mob and its XP assumptions. |
 | `rideSeconds` | Directed ride durations keyed by `from_node_id>to_node_id` from the generated travel graph. Use actual flight, boat or zeppelin ride time excluding walks and boarding waits. A changed boat or zeppelin duration also changes the expected wait on its route. |
 | `objectiveSeconds`, `killXp`, `dropXp` | Measured totals keyed by `questID:objectiveIndex:level`. Measured totals take priority over modeled work or XP. |
-| `starterSeconds` | Observed time to acquire an item starter, keyed by quest ID. Supplying this map excludes unobserved item starters. |
+| `professions` | Skill rank keyed by skill ID. Missing skills have rank zero. |
+| `starterSeconds` | Time to acquire each item starter keyed by quest ID. Zero explicitly asserts prior possession. Unlisted starters are excluded. |
+| `campSeconds` | Optional average seconds per solo kill including downtime, from 20 to 600. Requires Classic combat. |
+| `campFallbackOnly` | With a camp pace supplied, restrict camps to an empty route for the control run. |
 
 Objective indices begin at 1. The simulator treats each measured collection as a separate observation. A replacement location does not establish a new drop rate. Never publish raw logs, personal profiles or generated game tables.
 
 ## Reading results
 
-A quest-zone change means consecutive quest actions occur in different zones. The report's `zoneTransitions` also counts intermediate travel. A longer log can include work with no value on the current trip. Evaluate elapsed time first.
+A quest-zone change means consecutive quest actions occur in different zones. The report's `questZoneChanges` counts these changes. `zoneTransitions` includes intermediate travel and camp travel. `targetSeconds` records when the final level is earned and is absent on a stall. `modeledSeconds` includes finishing the last action, which can continue beyond the target level. A longer log can include work with no value on the current trip. Evaluate elapsed time first.
 
 These are solo, unrested, 1x simulations. The clock includes modeled movement, collection and combat work and hand-ins. Real terrain, player execution, crowding, deaths, drops and respawns can change the result. The XP curve through 40 retains the historical benchmark anchors. Levels 41 through 59 use a provisional Classic curve. Keep the world inputs, character and observation profile fixed when comparing revisions.
 
-## Measured routes
+## Reproducing the camp comparison
 
-All comparisons below use strict solo simulation with Classic combat, no supplied inventory, no measured overrides and no learned riding. Times are rounded to the nearest second and shown as hours, minutes and seconds. Each row counts changes of quest-action zone. The number of intermediate travel transitions is higher.
+Build with QuestieDB Forever 1.1.14, the four pinned map exports and the checked Polestar crossings. Use a fresh input directory without optional correction files. Both runs below use the live planner and the same 60-second kill assumption. These JSON profiles apply only to the simulator.
 
-### Effect of the local inputs
+```sh
+echo '{"character":"NightElfHunter","combat":"classic","campSeconds":60,"campFallbackOnly":true}' > build/control.json
+echo '{"character":"NightElfHunter","combat":"classic","campSeconds":60}' > build/camps.json
+lua tools/sim_progression.lua --journey build/fallback.json strict 60 build/control.json
+lua tools/sim_progression.lua --journey build/active.json strict 60 build/camps.json
+lua tools/sim_progression.lua --compare build/fallback.json build/active.json
+```
 
-| Night Elf Hunter inputs | Time to 41 | Changes to 41 | Level-60 run |
-| --- | ---: | ---: | --- |
-| Original archive-only build, 30 links | Stalled at 14 | — | No route to 41 |
-| Map exports and Polestar crossings | 59:42:11 | 125 | Stalled at 49, 15,345 XP short of 50 |
-| Same inputs with reward corrections | 55:33:12 | 95 | Stalled at 49, 728 XP short of 50 |
-| Same inputs with reward and quest metadata corrections | 50:49:46 | 71 | Reached 60 in 154:39:55 |
-| Extended comparison inputs | 50:49:46 | 71 | Reached 60 in 154:39:59 |
+The control waits for a stall. The active policy can recommend a camp before a low-yield trip. It prices the full quest reward, chain credit and projected fights. The camp must offer more than 25% higher modeled XP per second after travel. Four competitive near-level offers keep the player questing. Each camp uses a normal kill objective with at least five distinct nearby spawn coordinates. The estimate uses the low end of the enemy level range and rounds up to a whole kill. The simulator preserves XP overflow and gives no quest credit for these kills. Live play always follows actual XP changes.
 
-The four map exports and the [Polestar crossing records](README.md#local-import) yield 498 directed links. Every tested build in the table except the archive-only control had the same number of links. The extended comparison also uses a separate local flight list and pet data. Its travel graph covers the same directed zone pairs as the graph derived from the public inputs.
+### Public map inputs
 
-The optional reward file supplied 402 missing positive rewards across the dataset. The separate `tools/inputs/quest_corrections.json` used here contains 21 quest patches and one contact rule. The compiler reads it automatically when present. None of these external inputs ship with the source. The differences between these runs include changes in the selected quests, earned combat XP and later travel.
+The table shows time between level crossings for the same Hunter. Times use hours, minutes and seconds. The runs use no riding skill, added inventory, professions, supplemental XP file or local quest corrections.
 
-With both correction files, the new flight importer produced the same 1,174 turn-ins, quest action order and 435 quest-zone changes as the extended comparison. Modeled travel differed by four seconds.
+| Levels | Camps at exhaustion | Earlier camp choice |
+| --- | ---: | ---: |
+| 1–41 | 57:26:47 | 57:26:47 |
+| 41–47 | 23:12:51 | 21:32:03 |
+| 47–48 | 19:40:32 | 6:21:12 |
+| 48–50 | 26:55:21 | 14:41:45 |
+| 50–58 | 35:09:18 | 32:44:39 |
+| 58–59 | 8:20:16 | 10:17:45 |
+| 59–60 | 17:54:18 | 9:50:08 |
+| 1–60 | 188:39:23 | 152:54:19 |
 
-The run without corrections completed 974 quests. Seven Duskwood missions with unknown rewards were still in the log when it stopped. With reward corrections the run completed 984 quests and emptied the log. Both runs had 21 offers above the level limit, 17 missing locations, one missing turn-in location and two unconfirmed item starters at the end. The simulation awards no incidental XP. Neither run is evidence of a hard in-game level cap.
+Earlier camp decisions saved 35:45:04 overall (18.95%). The 47–48 section took 13:19:20 less and 58–59 took 1:57:29 longer. Quest-zone changes fell from 525 to 248 and total transitions fell from 1,263 to 579. The control completed 1,265 quests and fought 811 extra mobs. The active run completed 983 quests and fought 2,039 extra mobs, spending 33:59:00 on those kills. Without camps, the same build stopped at 48 with 96,696 XP remaining to reach 49.
 
-### Planner comparison with extended inputs
+### Extended input check
 
-Both revisions used the same external input files. Rebuilding with the revised compiler changed the generated faction contacts. These results include that fix.
+With local reward, contact, flight and quest supplements, the previous planner with the corrected benchmark and the same exhaustion-only camps reached 60 in 188:57:05. The revised planner with earlier camps took 153:23:47, saving 35:33:18 (18.82%). Levels 48–50 fell from 29:08:30 to 13:08:49 and 59–60 from 14:50:32 to 9:50:08. Levels 50–58 took 53 minutes and 25 seconds longer, though the revised run still reached 58 first. The updated run included 1,812 camp kills at a cost of 30:12:00. The extended files are local inputs and are unnecessary for the public run above.
 
-| Character and level | Previous time | New time | Previous changes | New changes |
-| --- | ---: | ---: | ---: | ---: |
-| Night Elf Hunter 1–41 | 50:59:56 | 50:49:46 | 71 | 71 |
-| Night Elf Hunter 1–60 | 167:25:41 | 154:39:59 | 497 | 435 |
-| Night Elf Druid 1–41 | 56:32:28 | 56:32:28 | 79 | 79 |
-| Orc Hunter 1–41 | 56:47:43 | 56:44:33 | 131 | 131 |
+Before any camps, the extended run reached 41 in 56:40:20, down from 56:57:25 with the same 537 completed quests. Mean useful quests held per sampled action rose from 1.976 to 1.990. In Wetlands the planner took a letter on the way back to its recipient. This delayed reaching levels 25 and 26 by 40 seconds and saved a return trip later. In Stranglethorn it boarded the flight north with a fifth quest whose objective and hand-in were close to work already in the log.
 
-The Hunter's 1–41 run completed the same 526 quests. The new field and hand-in order saved 610 seconds. Average log size increased from 2.724 to 2.729. The route picked up a Hillsbrad delivery before a local loop and kept a Riverglades kill quest with a collection in the same area. A Duskwood regression case checks that one matching enemy cannot justify a detour for scattered collections.
+Both corrected quest-only runs on extended data stopped at 48 with 92,081 XP remaining. The revised one reached 48 about 17 minutes earlier. An experiment allowing separate field trips on the way back to town reached 41 faster but lost over two hours by 48. The extended pickup range now applies only to a delivery at the exact reward stop.
 
-On the 1–60 Hunter run, travel fell from 127:55:42 to 117:10:53. Total turn-ins fell from 1,267 to 1,174. The new route reached level 58 about four minutes later and 59 about 23 minutes earlier. Most of the gain came between 59 and 60, where the route took a different set of quests. Treat the 7.62% overall gain as sensitive to the reward data and the provisional late-level XP curve.
+### Limits
 
-### Checks
-
-All 246 Lua routing checks passed with the map and crossing exports, with added reward corrections, and with the extended comparison inputs. Fixtures cover Wetlands, Desolace, Stranglethorn Vale, Hillsbrad and Riverglades, plus a scattered collection in Duskwood. The additional smoke, faction, simulation-input and Python import tests exercise both factions, repeat runs with no observations, invalid inputs, directed flights and interrupted imports. A passing route fixture does not establish full leveling coverage for a different set of game data.
+These are model results. Both sides use the same assumed time per additional kill. A recorded spawn point does not establish respawn speed, access, phasing or actual killability for a specific character. Camps can perform worse in the game. A matched live leveling comparison still requires equivalent starting XP, class, gear, rest and group settings. Earlier journey numbers using implicit skills or starters are unsuitable baselines.

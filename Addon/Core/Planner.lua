@@ -5600,6 +5600,18 @@ for i = 1, #heldOutNotes do
 end
 why = trimWhy(why, whyMax)
 
+local camp
+if snapshot.campSeconds and FG.Camps and not partner and not next(pinnedSet)
+    and not ctx.carryTrip and not ctx.tripSchedule and not ctx.portTrip and not ctx.localTrip then
+  camp = FG.Camps.Choose(snapshot, ctx.data, tuning, facts, steps, excluded, factsSig)
+  if camp then
+    steps, fpDetour = {}, nil
+    local zone = ctx.data.zones.area_names[camp.zoneId] or "field"
+    why = string.format("%s in %s (%.1f, %.1f). Earn %d XP to reach %d. /fg camps off to resume quests.",
+      camp.targetName, zone, camp.x, camp.y, camp.xpNeeded, player.level + 1)
+    grindAdvice = {kind="camp", reason=why, xpNeeded=camp.xpNeeded, targetLevel=player.level+1}
+  end
+end
 local currentStep = steps[1]
 local nextSteps = {}
 for i = 2, #steps do nextSteps[#nextSteps + 1] = steps[i] end
@@ -5621,7 +5633,7 @@ local horizon = {
   nextSteps = nextSteps,
   why = why,
   fpDetour = fpDetour,
-  grindAdvice = grindAdvice,
+  grindAdvice = grindAdvice, camp = camp,
   carryTrip = ctx.carryTrip,
   localTrip = ctx.localTrip,
   portTrip = ctx.portTrip,
@@ -6929,7 +6941,9 @@ do
       excluded[#excluded + 1] = {
         questId = qid, reason = "quest failed",
       }
-    elseif q and q.alliance_contact and q.sort_id == -284 and not partner
+    elseif q and q.sort_id == -284 and not partner
+        and (q.alliance_contact or (q.giver_npc_id == q.turnin_npc_id
+          and (q.giver_npc_id == 211022 or q.giver_npc_id == 211033)))
         and not pinnedSet[qid] and q.objectives and #q.objectives == 1 then
       -- The library milestones look like a conversation, but require
       -- multiple book hand-ins. Only the live ready flag proves it.
@@ -6939,7 +6953,7 @@ do
       if o.kind == "talk" and not (entry and entry.readyToTurnIn) then
         excluded[#excluded + 1] = {questId=qid, reason="library hand-ins unconfirmed"}
       elseif not entry and o.kind == "collect" and o.zone_id ~= q.giver_zone_id
-          and q.xp_known and q.xp and q.xp <= 2 * (45 + 5*q.level)
+          and (q.xp_known == false or q.xp and q.level and q.xp <= 2 * (45 + 5*q.level))
           and player.class ~= "Mage" and player.class ~= 8 then
         excluded[#excluded + 1] = {questId=qid, reason="optional library book"}
       else
@@ -15390,7 +15404,7 @@ function schedule.passingBatch(lead, facts, pos, ctx, capacity, blocked, slots, 
     end
   end
   local offers
-  local approach = ctx.forecastVisits and t.carryPickupSeconds or t.tacticalDetourSeconds
+  local approach = ctx.priceVisits and t.carryPickupSeconds or t.tacticalDetourSeconds
   for _, f in pairs(facts) do
     if f ~= lead and f.zoneId == pos.zoneId and f.travelMethod == "ground"
         and f.travel <= approach and schedule.onRoute(f, lead, facts, pos, ctx)
@@ -15442,6 +15456,50 @@ function schedule.passingBatch(lead, facts, pos, ctx, capacity, blocked, slots, 
           end
         end
       end
+    end
+    -- A flight across the zone can justify a pickup outside the
+    -- protected radius when a held field job already buys both the
+    -- outbound and the return leg. Charge the two extra stops and
+    -- the diversion before boarding. Never assume shared kill credit.
+    if cost > budget and cost <= t.tacticalDetourSeconds and protected
+        and ctx.priceVisits and ctx.combatBids and lead.logEntry and lead.kind == "Interact"
+        and lead.travelMethod == "flight" and lead.zoneId == pos.zoneId
+        and lead.travel >= t.outingRegionMinSavingsSeconds
+        and schedule.contained(f) and #f.remainingPoints == 2 then
+      local site, pay = f.remainingPoints[1], f.remainingPoints[2]
+      local _, direct = carryPrice(ctx, {})
+      for _, entry in ipairs(s.questLog) do
+        local g = facts[entry.questId]
+        if g ~= lead and carryJob(g) and g.logEntry and g.isField and not blocked(g)
+            and g.zoneId == pos.zoneId and not g.quest.is_group and #g.remainingPoints == 1
+            and g.remainingPoints[1].zoneId == pos.zoneId and leg(g, site) <= t.tacticalDetourSeconds
+            and leg(g.remainingPoints[1], pay) <= t.tacticalDetourSeconds then
+          local back = g.remainingPoints[1]
+          local split = direct(g, back) + direct(back, f) + direct(f, site) + direct(site, pay)
+          local joined = leg(g, site) + leg(site, back) + leg(back, pay)
+          if split < math.huge and split - joined - cost >= t.outingRegionMinSavingsSeconds then
+            budget = t.tacticalDetourSeconds
+            break
+          end
+        end
+      end
+    end
+    if cost <= budget and f.travel > t.tacticalDetourSeconds and not ctx.forecastVisits then
+      -- For a pickup further up the road, compare both orders all the
+      -- way to the same field site and reward. Credit a cooled hearth
+      -- to the direct return before assuming it would cost a backtrack.
+      local saved = 0
+      if schedule.contained(f) and #f.remainingPoints == 2 and f.travel < lead.travel
+          and samePoint(lead, f.remainingPoints[1]) and samePoint(lead, f.remainingPoints[2])
+          and lead.kind == "TurnIn" and lead.logEntry and lead.logEntry.readyToTurnIn
+          and lead.zoneId == pos.zoneId and not earnsLevel(lead, s.player) then
+        local site, pay = f.remainingPoints[1], f.remainingPoints[2]
+        local _, direct = carryPrice(ctx, {})
+        local old = direct(pos,lead) + direct(lead,f) + direct(f,site) + direct(site,pay)
+        local via = leg(pos,f) + leg(f,lead) + leg(lead,site) + leg(site,pay)
+        if old < math.huge then saved = old - via end
+      end
+      if saved < t.outingFieldMinSavingsSeconds then budget = -math.huge end
     end
     if cost <= budget and (not best or cost < extra
         or cost == extra and f.questId < best.questId) then

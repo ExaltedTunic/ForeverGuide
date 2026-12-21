@@ -113,3 +113,25 @@ class ImportIntegrity(unittest.TestCase):
         self.assertEqual(nodes, [origin])
         self.assertEqual(len(taxi_data.public_flights(graph, nodes, [stop])), 2)
         self.assertEqual(nodes[1]["requires"], [7])
+
+
+class CampImportTests(unittest.TestCase):
+    def test_local_density(self):
+        from questiedb_ingest import camp_inputs
+        points = [(1, n, 50) for n in (48, 49, 50, 51, 52)]
+        size = {1: {"x_span": 10000, "y_span": 10000}}
+        def count(spawns, friendly=None, **change):
+            objective = dict(kind="kill", mob_max_level=50, target_npc_id=7, count=6,
+                             zone_id=1, x=50, y=50)
+            objective.update(change)
+            mob = {"friendly_faction": friendly, "spawns_raw": spawns}
+            camp_inputs([{"objectives": [objective]}], {7: mob}, size, {1})
+            return objective.get("camp_spawns")
+        self.assertEqual(count(points), 5)
+        self.assertIsNone(count(points, "A"))
+        self.assertIsNone(count(points, "H"))
+        self.assertIsNone(count(points, "AH"))
+        self.assertIsNone(count(points, kind="collect"))
+        self.assertIsNone(count(points, count=1))
+        self.assertIsNone(count(points, mob_max_level=10))
+        self.assertIsNone(count(points[:-1] + [(2, 50, 50), (1, 47, 50), points[0]]))

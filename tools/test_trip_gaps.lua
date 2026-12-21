@@ -7,7 +7,14 @@ local function check(ok, name)
   if ok then passed = passed + 1 else failed = failed + 1 print("FAIL", name) end
 end
 local function setup(level, xp, zone, x, y, held, offers, done, partial)
-  local s = M.newState(fg, {character="NightElfHunter",combat="classic"})
+  -- The reduced candidate set includes Cooking 50 and already-owned
+  -- item starters. Declare those facts explicitly for this fixture.
+  local starters = {["123"]=0, ["136"]=0, ["522"]=0, ["551"]=0, ["1100"]=0, ["7810"]=0}
+  for _, id in ipairs(offers) do
+    if fg.Data.quests[id].giver_kind == "item" then starters[tostring(id)] = 0 end
+  end
+  local s = M.newState(fg, {character="NightElfHunter",combat="classic",
+    professions={["185"]=50}, starterSeconds=starters})
   local p = s.player
   local keep = {}
   for _, id in ipairs({40,60,62,65,69,85,90,94,106,118,120,123,129,136,161,179,182,505,
@@ -183,5 +190,26 @@ check(#s.log == 0 and s.completed[95059] and s.completed[95118] and s.completed[
 a = play(1,22,1200,10,73.54,46.82,{174,163,164,165,96139,56},{101})
 check(a[1].questId == 96139 and a[1].stepKind == "Collect",
   "a scattered collection cannot use the shared-target detour allowance")
+-- A pickup 88 seconds ahead is on the way to the same recipient.
+a, snaps, s, seconds = play(4,24,19326,11,63.43,48.8,{-98072},{469})
+check(a[1].questId == 469 and a[1].stepKind == "Accept" and s.completed[469]
+  and s.completed[98072] and seconds < 410, "take the Wetlands letter on the reward trip")
+check(replan(snaps[1], function(x) x.player.xp=x.player.xpMax-1 end).questId == 98072,
+  "do not move a level-earning reward behind the letter")
+-- A similar pickup with an additional field stop cannot ride the
+-- same delivery exception, even if the field is close to the inn.
+local letter = fg.Data.quests[469]
+local original = letter.objectives[1]
+letter.objectives[1] = copy(original)
+letter.objectives[1].x, letter.objectives[1].y, letter.objectives[1].kind = 10, 54, "explore"
+local extra = replan(snaps[1], function() end)
+letter.objectives[1] = original
+check(extra.questId == 98072 and extra.stepKind == "TurnIn", "reject a separate field stop")
+
+a, snaps = play(1,32,52217,33,27,77.13,{198,201,605,189},{575})
+check(a[1].questId == 575 and a[1].stepKind == "Accept",
+  "pick up the fifth job before flying north from Booty Bay")
+check(replan(snaps[1], function(_,t) t.outingRegionMinSavingsSeconds=10000 end).questId ~= 575,
+  "keep the protected departure if a second crossing is cheap")
 print("Trip gaps", passed, failed)
 assert(failed == 0)

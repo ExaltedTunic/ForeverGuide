@@ -1713,6 +1713,9 @@ class Compiler:
                     return
                 objective["mob_min_level"] = lo
                 objective["mob_max_level"] = hi
+                spawns = self._opt_int(item, "camp_spawns", qid)
+                if spawns and spawns >= 5 and objective["kind"] == "kill":
+                    objective["camp_spawns"] = spawns
                 if rate is not None:
                     objective["drop_pct"] = rate
             if item.get("target_npc_name") is not None:
@@ -4507,6 +4510,10 @@ class Compiler:
                             if row.get("bag_delivery"))
         if deliveries:
             manifest["bag_deliveries"] = deliveries
+        camps = sorted(qid for qid, row in tables["quests"].items()
+                       if any(o.get("camp_spawns") for o in row["objectives"]))
+        if camps:
+            manifest["camp_targets"] = camps
         if self.live_chunks > 0:
             manifest["immutable_data"] = True
             quest_items = sorted(tables["quests"].items(), key=lambda x: x[0])
@@ -4865,7 +4872,7 @@ def objective_lua(obj):
         "kind": obj["kind"],
         "count": obj["count"],
     }
-    for field in ("mob_min_level", "mob_max_level", "drop_pct"):
+    for field in ("mob_min_level", "mob_max_level", "drop_pct", "camp_spawns"):
         if field in obj:
             table[field] = obj[field]
     if obj.get("target_npc_id") is not None:

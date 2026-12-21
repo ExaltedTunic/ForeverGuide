@@ -1715,7 +1715,7 @@ end
 local function publishDerived(keepRoute, stagedRoute)
   local snap = Init.lastSnapshot
   local step = Init.committedHorizon
-    and Init.committedHorizon.currentStep
+    and (Init.committedHorizon.currentStep or Init.committedHorizon.camp)
   if stagedRoute ~= nil then
     Init.activeRoute = stagedRoute.route
   elseif not keepRoute and step ~= nil
@@ -2185,6 +2185,13 @@ local function recomputeInner(forceHard)
   -- arguments, corrective pass 9 V3, for the regional-history
   -- fold; the threading here is unchanged.)
   snap.committedHorizon = Init.committedHorizon
+  if Init.campSeconds and not snap.partner and (not session or session.status == "solo")
+      and FG.ApiCompat.GetGroupMemberCount and FG.ApiCompat.GetGroupMemberCount() == 0
+      and not (FG.ApiCompat.IsPlayerDeadOrGhost and FG.ApiCompat.IsPlayerDeadOrGhost())
+      and not FG.ApiCompat.IsInDungeonInstance() then
+    snap.campSeconds = Init.campSeconds
+    snap.campFallbackOnly = Init.campFallbackOnly
+  end
   -- Wave D snapshot fields the State builder does not own: the
   -- planned-only automation setting and the live A8
   -- discrepancy holds. Completed-history partiality is NOT
@@ -2479,6 +2486,7 @@ local function recomputeInner(forceHard)
   -- because the hard flag already accumulated through
   -- scheduleRecompute upgrades.
   if not forceHard and prevSnap ~= nil
+      and snap.campSeconds == prevSnap.campSeconds
       and snap.stateVersion == prevSnap.stateVersion
       and Init.lastBuiltStateVersion == snap.stateVersion
       and Init.committedHorizon ~= nil
@@ -2757,6 +2765,7 @@ local function recomputeInner(forceHard)
   -- automatically replacing the generation. Explicit mode changes,
   -- establishment and stale republication keep their forced path.
   local forceCommit = forceHard
+  if not snapPartner and (candidate.camp or current and current.camp) then forceCommit = true end
   if forceHard and continuingDuo
       and (horizonStepKey(candidate) == horizonStepKey(current)
         or (forceHard == PARTNER_REFRESH and (completedTail ~= nil
@@ -3117,7 +3126,7 @@ local function recomputeInner(forceHard)
     local sc = stagedCommit
     stagedCommit = nil
     local box, stageErr = stageRoute(snap,
-      sc.candidate and sc.candidate.currentStep)
+      sc.candidate and (sc.candidate.currentStep or sc.candidate.camp))
     if box == nil then error(stageErr) end
     stagedRouteBox = box
     commitCandidate(sc.candidate, sc.now, sc.switchKind)
@@ -3190,7 +3199,7 @@ local function recomputeInner(forceHard)
   -- from the finalization above and derives nothing twice.
   if stagedRouteBox == nil then
     local finalStep = Init.committedHorizon
-      and Init.committedHorizon.currentStep
+      and (Init.committedHorizon.currentStep or Init.committedHorizon.camp)
     if finalStep ~= nil and FG.TravelRouter ~= nil then
       local box, stageErr = stageRoute(snap, finalStep)
       if box == nil then error(stageErr) end
@@ -4681,6 +4690,19 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
     if FG.Viewer and FG.Viewer.SetShown then FG.Viewer.SetShown(true) end
   elseif cmd == "hide" then
     if FG.Viewer and FG.Viewer.SetShown then FG.Viewer.SetShown(false) end
+  elseif cmd == "camps" then
+    local seconds = tonumber(arg)
+    if arg == "off" then
+      Init.campSeconds = nil
+      printMsg("Solo camps disabled.")
+    elseif seconds and seconds >= FG.Tuning.objectiveSecondsPerKill and seconds <= 600 then
+      Init.campSeconds = seconds
+      printMsg("Solo camps enabled for this session. Include recovery and respawns in your seconds per kill.")
+    else
+      printMsg("Use /fg camps <seconds per kill, 20-600> or /fg camps off.")
+      return
+    end
+    Init.Recompute(true)
   elseif cmd == "deathskip" and FG.DeathSkip then
     FG.DeathSkip.Command(arg, Init, printMsg)
   elseif cmd == "auto" then
@@ -4778,7 +4800,7 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
   elseif cmd == "reset" then
     Init.ResetFramePositions()
   else
-    printMsg("Commands: /fg [show|hide|settings|auto|planned|arrow|compass|deathskip|dungeons|cleanup|sync <name>|solo|record|status|why <quest>|diag|scale <0.8-1.2>|lock|unlock|reset]")
+    printMsg("Commands: /fg [show|hide|settings|auto|planned|arrow|compass|camps|deathskip|dungeons|cleanup|sync <name>|solo|record|status|why <quest>|diag|scale <0.8-1.2>|lock|unlock|reset]")
   end
 end
 

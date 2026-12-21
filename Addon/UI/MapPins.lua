@@ -402,8 +402,8 @@ function MapPins.CurrentWaypoint(horizon, route)
       y = leg.toY,
       label = leg.label,
     }
-  elseif horizon ~= nil and horizon.currentStep ~= nil then
-    local s = horizon.currentStep
+  elseif horizon ~= nil and (horizon.currentStep or horizon.camp) then
+    local s = horizon.currentStep or horizon.camp
     wp = { zoneId = s.zoneId, x = s.x, y = s.y, label = s.targetName }
   end
   if wp ~= nil and horizon ~= nil

@@ -45,8 +45,28 @@ assert(cost(fg.Data) == baseline and fg.Data.quests[11].objectives[1].drop_pct =
 assert(accept(clean,11).objectives[1].have == 0)
 assert(fg.Data.quests[22].objectives[1].zone_id == original.quests[22].objectives[1].zone_id)
 for _, bad in ipairs({
+    {campSeconds=60}, {combat="classic",campSeconds=0}, {combat="classic",campSeconds=601},
+    {campFallbackOnly=true}, {starterSeconds=false}, {professions=false},
     {ridingLevel=0}, {ridingLevel=40, epicRidingLevel=30}, {inventory={["1"]=0.5}},
     {dropPct={["11:1"]=101}}, {dropPct={["11:1"]=0}}, {alternateSources={["22:1"]=20000}},
     {rideSeconds={missing=20}}, {rideSeconds={[ride]=0}}, {alternateSources={["33:1"]=1},dropPct={["33:1"]=50}},
   }) do assert(not pcall(M.newState,fg,bad), "invalid observation accepted") end
+local fresh = M.newState(fg)
+M.newRuntime(fg, fresh)
+local _, complete = fg.ApiCompat.GetProfessionLevels()
+assert(complete and not fg.Tuning.soloObservations)
+assert(not options.professions and not options.starterSeconds)
+local item = assert(next(fresh.skipped))
+local fishing = {questId=6607, stepKind="Accept"}
+local offer = {questId=item, stepKind="Accept"}
+assert(not M.canApply(fresh, fishing) and not M.applyQuestAction(fresh, offer))
+fresh.skipped[item] = nil
+assert(not M.canApply(fresh, offer))
+local skill = fg.Data.quests[6607].required_skill
+local supplied = M.newState(fg, {professions={[tostring(skill.skill_id)]=skill.value},
+  starterSeconds={[tostring(item)]=37}})
+assert(M.canApply(supplied, fishing) and M.applyQuestAction(supplied, offer))
+assert(supplied.acquisitionSeconds == 37 and supplied.now == 37)
+assert(not M.applyQuestAction(supplied, offer) and supplied.now == 37)
+assert(not M.canApply(M.newState(fg, {}), offer))
 print("Journey observation checks passed")

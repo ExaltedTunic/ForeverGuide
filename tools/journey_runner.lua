@@ -24,6 +24,8 @@ local function atStall(state, runtime, step, why)
 end
 
 local function run(fg, profile, target, observations, rate)
+  assert(not (rate and observations and observations.campSeconds),
+    "coverage and camp runs cannot be combined")
   local state = Model.newState(fg, observations)
   if rate then state.coverage = { xpPerHour = rate, gaps = {}, xp = 0, seconds = 0 } end
   local runtime = Model.newRuntime(fg, state)
@@ -35,7 +37,13 @@ local function run(fg, profile, target, observations, rate)
         iteration, state.player.level, state.completedCount))
     end
     local step, route = runtime:current()
-    if not teachNearbyFlight(state) then
+    local camp = runtime.init.committedHorizon and runtime.init.committedHorizon.camp
+    if camp then
+      if not Model.applyCamp(state, camp, route) then
+        stall = atStall(state, runtime, step, "camp route could not execute")
+        break
+      end
+    elseif not teachNearbyFlight(state) then
       local ok, why = Model.canApply(state, step)
       if ok and (route == nil or not route.reachable) then
         ok, why = false, route and route.reason or "no published travel route"
@@ -96,6 +104,14 @@ else
   write(path, report)
   print(string.format("%s journey: level %d, %d turn-ins, %.2f travel s, %d recoveries",
     profile, report.level, report.completedQuests, report.travelSeconds, #report.recoveries))
+  if report.targetSeconds then
+    print(string.format("Reached %d in %.2f s, %d quest-zone changes",
+      target, report.targetSeconds, report.questZoneChanges))
+  end
+  if report.camps then
+    print(string.format("Camp model: %d visits, %d fights, %d XP, %.2f s plus routed travel",
+      #report.camps.visits, report.camps.fights, report.camps.xp, report.camps.seconds))
+  end
   if report.coverage then
     print(string.format("Assumed %g XP/h, %d gaps, %d extra XP charged at %.2f s",
       rate, #report.coverage.gaps, report.coverage.xp, report.coverage.seconds))

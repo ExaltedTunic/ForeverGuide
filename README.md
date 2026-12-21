@@ -11,6 +11,12 @@ This repository contains source code. The game needs the generated quest and tra
 3. Extract `build/ForeverGuide.zip` into the client's `Interface/AddOns` folder. Check that `Interface/AddOns/ForeverGuide/ForeverGuide.toc` exists, then restart the client or reload the UI.
 4. Use `/fg show` to open the guide and `/fg settings` to configure it. Use `/fg why <quest>` to inspect a routing decision. To pair, use `/fg sync <name>`. Use `/fg solo` to return to solo mode.
 
+### Optional solo camps
+
+From level 41, you can ask the guide to compare quest trips with staying at a mob camp until the next level. Measure how many seconds you spend per kill, including movement between enemies, respawns and recovery. For example, if you earn 10 kills in 10 minutes, enter `/fg camps 60`. Use `/fg camps off` to resume quest-only routing. The setting lasts until logout or a UI reload.
+
+The guide displays the target, coordinates and XP remaining. It waits for actual XP updates. It never performs combat. Camps need the map exports, a trusted empty quest log and confirmed solo play. They pause in a group and respect pins. Leave the feature off if local mobs are crowded, dangerous or inaccessible.
+
 ### Local import
 
 The builder uses the Python standard library. Read the [licensing notes](LICENSE.md) before using or sharing generated files. With local copies, the following command runs offline.
@@ -27,7 +33,7 @@ For the five additional border connections, use [the pinned Polestar crossing fi
 
 For a more complete leveling run, add `--xp-corrections /path/to/warcraftdb_xp.csv` to the build command. Use a local CSV with columns `id` and `xp`, one integer quest ID and its nonnegative base quest XP per row. The compiler rejects duplicate IDs. It fills missing rewards and corrects level-60 rewards that differ by more than 5 percent. The flag reads the file in place. Include it on each build, or place the file in `tools/inputs/warcraftdb_xp.csv` for automatic discovery.
 
-Without a verified reward, a quest can lose priority or remain unfinished. The strict Hunter simulation stopped at 49 with the public map inputs alone and also with added reward corrections. See [the benchmark notes](BENCHMARKS.md) for the additional inputs tested through 60.
+Missing rewards can change the route. The solo Hunter simulation with the map exports, Polestar crossings and paid camps reached 60 without supplemental rewards or quest corrections. See [benchmark inputs and limits](BENCHMARKS.md).
 
 ## What the data covers
 
@@ -66,6 +72,7 @@ lua tools/sim_progression.lua
 lua tools/test_field_sweep.lua
 lua tools/test_local_returns.lua
 lua tools/test_trip_gaps.lua
+lua tools/test_camps.lua
 ```
 
 See [benchmark results and observation inputs](BENCHMARKS.md) for the tested profiles, assumptions and limitations.

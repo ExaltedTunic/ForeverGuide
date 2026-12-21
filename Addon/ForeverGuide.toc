@@ -2,7 +2,7 @@
 ## Title: ForeverGuide
 ## Notes: Adaptive quest planner and duo sync navigator for WoW Forever 1-60
 ## Author: ExaltedTunic
-## Version: 0.3.2
+## Version: 0.3.3
 ## SavedVariables: ForeverGuideDB
 ## SavedVariablesPerCharacter: ForeverGuideCharDB
 ## OptionalDeps: EllesmereUI
@@ -30,6 +30,7 @@ Data\Live\Manifest.lua
 
 Core\Distance.lua
 Core\Eligibility.lua
+Core\Camps.lua
 Core\Planner.lua
 Core\Hysteresis.lua
 Core\Proposal.lua

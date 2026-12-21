@@ -7,7 +7,14 @@ local function check(ok, name)
   if ok then passed = passed + 1 else failed = failed + 1 print("FAIL", name) end
 end
 local function setup(level, xp, zone, x, y, held, offers, done)
-  local s = M.newState(fg, {character="NightElfHunter",combat="classic"})
+  -- The reduced candidate set includes Cooking 50 and already-owned
+  -- item starters. Declare those facts explicitly for this fixture.
+  local starters = {["123"]=0, ["136"]=0, ["522"]=0, ["551"]=0, ["1100"]=0, ["7810"]=0}
+  for _, id in ipairs(offers) do
+    if fg.Data.quests[id].giver_kind == "item" then starters[tostring(id)] = 0 end
+  end
+  local s = M.newState(fg, {character="NightElfHunter",combat="classic",
+    professions={["185"]=50}, starterSeconds=starters})
   local p = s.player
   local keep = {}
   for _, id in ipairs({40,60,62,65,69,85,90,94,106,118,120,123,129,136,161,179,182,505,

@@ -2915,6 +2915,30 @@ def combat_drop_rates(support_dir):
     return result
 
 
+def camp_inputs(quests, identities, dimensions, outdoor):
+    """Only mark normal kill targets with a local group of recorded spawns."""
+    if not dimensions:
+        return
+    for quest in quests:
+        for obj in quest["objectives"]:
+            if (obj["kind"] != "kill" or obj.get("count", 0) < 6
+                    or obj.get("mob_max_level", 0) < 38):
+                continue
+            mob = identities.get(obj.get("target_npc_id"))
+            zone, x, y = obj.get("zone_id"), obj.get("x"), obj.get("y")
+            size = dimensions.get(zone)
+            if (not mob or mob.get("friendly_faction") or zone not in outdoor
+                    or not size or not x or not y or min(size["x_span"], size["y_span"]) <= 0):
+                continue
+            # Count distinct points on this exact map. A parent area alone
+            # cannot establish distance to an instance or subzone spawn.
+            nearby = {(a, b) for z, a, b in mob["spawns_raw"]
+                      if z == zone and 0 < a < 100 and 0 < b < 100
+                      and ((a-x)*size["x_span"])**2 + ((b-y)*size["y_span"])**2 <= (250*100)**2}
+            if len(nearby) >= 5:
+                obj["camp_spawns"] = len(nearby)
+
+
 def combat_inputs(quests, levels, drops, rewards, rates):
     for quest in quests:
         for obj in quest["objectives"]:
@@ -4204,6 +4228,7 @@ def export_questiedb(questiedb_dir, out_json_path, flight_links_path=None,
              source_stats["points"], source_stats["point_total"]))
     combat_inputs(quest_records, combat_levels, item_drops, item_rewards,
                   combat_drop_rates(support_dir))
+    camp_inputs(quest_records, npc_identity, zone_dimensions, supported_zones)
     doc = {
         "source_version": source_version,
         "ingest_warnings": ingest_warnings,
