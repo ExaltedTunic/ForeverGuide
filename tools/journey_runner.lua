@@ -1,0 +1,107 @@
+local Model = dofile("tools/journey_model.lua")
+local Metrics = dofile("tools/journey_metrics.lua")
+local json = dofile("tools/dkjson.lua")
+
+local teachNearbyFlight = Model.teachNearbyFlight
+
+local function atStall(state, runtime, step, why)
+  local horizon = runtime.init.committedHorizon or {}
+  local reasons = {}
+  for _, entry in ipairs(horizon.excluded or {}) do
+    local reason = entry.reason or "unknown"
+    reasons[reason] = (reasons[reason] or 0) + 1
+  end
+  return {
+    explanation = horizon.why, exclusions = reasons,
+    xp = state.player.xp, xpMax = state.player.xpMax,
+    reason = why, level = state.player.level, seconds = state.now,
+    zoneId = state.player.zoneId, questId = step and step.questId,
+    kind = step and step.stepKind, objectiveIndex = step and step.objectiveIndex,
+    candidate = runtime.init.lastCandidateLeadQuestId,
+    candidateKind = runtime.init.lastCandidateLeadStepKind,
+    eligible = #(runtime.init.lastFrontier.eligible or {}), logSize = #state.log,
+  }
+end
+
+local function run(fg, profile, target, observations, rate)
+  local state = Model.newState(fg, observations)
+  if rate then state.coverage = { xpPerHour = rate, gaps = {}, xp = 0, seconds = 0 } end
+  local runtime = Model.newRuntime(fg, state)
+  local stall
+  for iteration = 1, 6500 do
+    if state.player.level >= target then break end
+    if iteration % 250 == 0 then
+      io.stderr:write(string.format("journey action %d, level %d, %d turn-ins\n",
+        iteration, state.player.level, state.completedCount))
+    end
+    local step, route = runtime:current()
+    if not teachNearbyFlight(state) then
+      local ok, why = Model.canApply(state, step)
+      if ok and (route == nil or not route.reachable) then
+        ok, why = false, route and route.reason or "no published travel route"
+      end
+      if not ok and profile == "recover" then
+        local event = atStall(state, runtime, step, why)
+        step, route = runtime:current(true)
+        ok = Model.canApply(state, step) and route ~= nil and route.reachable
+        if ok then state.recoveries[#state.recoveries + 1] = event end
+      end
+      if ok then ok = Model.applyTravel(state, route) end
+      if not ok then
+        local event = atStall(state, runtime, step, why or "published travel could not execute")
+        if not rate or step or not Model.coverExhaustion(state, event, rate) then
+          stall = event
+          break
+        end
+      else
+        state.player.zoneId, state.player.x, state.player.y = step.zoneId, step.x, step.y
+        assert(Model.applyQuestAction(state, step))
+        Metrics.sample(state)
+      end
+    end
+  end
+  if state.player.level < target and stall == nil then
+    stall = atStall(state, runtime, nil, "action bound reached")
+  end
+  return Metrics.summarize(state, profile, target, stall)
+end
+
+local function read(path)
+  local file = assert(io.open(path, "r"))
+  local result, _, err = json.decode(file:read("*a"))
+  file:close()
+  return assert(result, err)
+end
+
+local function write(path, report)
+  local file = assert(io.open(path, "w"))
+  assert(file:write(json.encode(report), "\n"))
+  assert(file:close())
+end
+
+local fg = Model.load()
+if arg[1] == "--compare" then
+  assert(arg[2] and arg[3] and not arg[4],
+    "usage: sim_progression.lua --compare first.json second.json")
+  print(json.encode(Metrics.compare(read(arg[2]), read(arg[3]), fg), { indent = true }))
+else
+  local path, profile, target = arg[2], arg[3] or "strict", tonumber(arg[4] or "41")
+  local rate = profile == "coverage" and tonumber(arg[5]) or nil
+  local index = rate and 6 or 5
+  assert(path and (profile == "strict" or profile == "recover"
+    or (rate and rate > 0 and rate < math.huge))
+    and target and target == math.floor(target) and target >= 2 and target <= 60
+    and not arg[index+1], "usage: sim_progression.lua --journey report.json [strict|recover|coverage] [2..60] [XP/hour for coverage only] [observations.json]")
+  local report = run(fg, profile, target, arg[index] and read(arg[index]), rate)
+  write(path, report)
+  print(string.format("%s journey: level %d, %d turn-ins, %.2f travel s, %d recoveries",
+    profile, report.level, report.completedQuests, report.travelSeconds, #report.recoveries))
+  if report.coverage then
+    print(string.format("Assumed %g XP/h, %d gaps, %d extra XP charged at %.2f s",
+      rate, #report.coverage.gaps, report.coverage.xp, report.coverage.seconds))
+  end
+  if report.stall then
+    print("STALL " .. json.encode(report.stall))
+    os.exit(2)
+  end
+end

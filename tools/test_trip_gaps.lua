@@ -1,0 +1,144 @@
+-- Reduced solo journeys using real quest data, the live driver and Classic combat.
+-- Negative IDs mark ready quests. Other hubs keep the regular frontier active.
+local M = dofile("tools/journey_model.lua")
+local fg = M.load()
+local passed, failed = 0, 0
+local function check(ok, name)
+  if ok then passed = passed + 1 else failed = failed + 1 print("FAIL", name) end
+end
+local function setup(level, xp, zone, x, y, held, offers, done, partial)
+  local s = M.newState(fg, {character="NightElfHunter",combat="classic"})
+  local p = s.player
+  local keep = {}
+  for _, id in ipairs({40,60,62,65,69,85,90,94,106,118,120,123,129,136,161,179,182,505,
+      510,511,522,551,634,935,1100,1104,1105,1110,1135,1175,1176,1282,7810}) do
+    keep[id] = true
+  end
+  for _, id in ipairs({352,523,931,1571,1572,1573,2409,2432,2835,2859,3838,3841,4267,4321,4407,6706,16227}) do
+    s.flightPaths[id] = true
+  end
+  for _, id in ipairs(offers) do keep[id] = true end
+  for _, id in ipairs(done or {}) do s.completed[id] = true end
+  for _, id in ipairs(held) do
+    local q = math.abs(id)
+    keep[q] = true
+    assert(M.applyQuestAction(s, {questId=q,stepKind="Accept"}))
+    if id < 0 then
+      local entry = s.held[q]
+      for _, o in ipairs(entry.objectives) do o.have, o.finished = o.need, true end
+      entry.readyToTurnIn = true
+    end
+  end
+  for id, index in pairs(partial or {}) do
+    local o = s.held[id].objectives[index]
+    o.have, o.finished = o.need, true
+  end
+  for id in pairs(fg.Data.quests) do if not keep[id] then s.skipped[id] = true end end
+  s.now = 130142
+  p.level, p.xp, p.xpMax, p.zoneId, p.x, p.y = level, xp, M.xpToNext(level), zone, x, y
+  return s, M.newRuntime(fg, s)
+end
+local function advance(s, a, route)
+  assert(M.canApply(s, a) and M.applyTravel(s, route))
+  s.player.zoneId, s.player.x, s.player.y = a.zoneId, a.x, a.y
+  assert(M.applyQuestAction(s, a))
+end
+
+local function play(n, ...)
+  local s, rt = setup(...)
+  local start = s.now
+  local steps, snaps = {}, {}
+  for i = 1, n do
+    local a, route = rt:current()
+    assert(a, "missing step " .. i)
+    steps[i], snaps[i] = a, rt.init.lastSnapshot
+    advance(s, a, route)
+  end
+  return steps, snaps, s, s.now - start
+end
+local function copy(t)
+  if type(t) ~= "table" then return t end
+  local out = {}
+  for k, v in pairs(t) do out[k] = copy(v) end
+  return out
+end
+local function replan(snapshot, change)
+  local x, t = copy(snapshot), copy(fg.Tuning)
+  change(x, t)
+  local frontier = assert(fg.Eligibility.BuildFrontier(x, fg.Data, t))
+  local h = assert(fg.Planner.Plan(x, frontier, fg.Data, t))
+  return h.currentStep or {}
+end
+
+local function plain(snapshot, change, name)
+  check(not replan(snapshot, change).circuitSaving, name)
+end
+
+-- Two rewards in Auberdine cannot justify leaving the nearby collection behind.
+local a, snaps, s, seconds = play(1,12,652,148,50.84,25.63,{1002,-2118,985,-4762},{4811,1141,3524},{4761,984,1001})
+check(a[1].questId == 1002 and a[1].stepKind == "Collect" and a[1].circuitQuestId == 4762,
+  "close the local loop before leaving Cliffspring")
+plain(snaps[1], function(x) x.hearthWasRead = false end, "no trip estimate without a hearth reading")
+plain(snaps[1], function(x) x.player.xp = x.player.xpMax - 1 end, "respect a level from the reward")
+
+a, snaps = play(1,17,17682,148,36.1,44.93,{1138},{4740,947,2139,4763,986,729,982,965,97914,4723},{985})
+check(a[1].questId == 4740 and a[1].circuitQuestId == 1138, "take the board hunt on the same beach trip")
+plain(snaps[1], function(_, t) t.questLogMaxSlots = 9 end, "leave room for other pickups")
+
+-- Just after the level opens a new hub, the two deliveries can fall outside
+-- the selected cluster. The second has a gated reply beside the first.
+a, snaps = play(2,28,16,11,10.58,60.59,{},{293,98190,98191,98209,631,632,88756,40,60,62},{292,98189})
+check(a[1].questId == 293 and a[1].circuitQuestId == 98190 and a[2].questId == 98190,
+  "leave Menethil with both Stormwind letters")
+check(a[1].stepKind == "Accept" and a[2].stepKind == "Accept", "only offer real pickups")
+plain(snaps[1], function(x) x.skippedStops[98191] = true end, "ignore a skipped reply")
+plain(snaps[1], function(_, t) t.tripPickupLimit = 1 end, "cap the number of priced offers")
+plain(snaps[1], function(_, t) t.crossZoneBatches.Alliance.Hunter = "held" end, "honor the selected profile")
+plain(snaps[1], function(x)
+  local p = copy(x.player)
+  p.name, p.questLog, p.completedQuests = "Other", {}, copy(x.completedQuests)
+  p.flightPaths, p.hearthAvailable = copy(x.flightPaths), false
+  p.pinnedStops, p.skippedStops, p.dungeonModes = {}, copy(x.skippedStops), {}
+  x.partner = p
+end, "leave partner routing alone")
+
+a, snaps, s, seconds = play(5,28,22694,10,33.42,76.35,{-134,-181},{160,230,337,67,96137,96138})
+check(a[1].questId == 134 and a[1].circuitQuestId == 181, "secure the unlock before the other reward")
+check(a[2].questId == 160 and a[2].stepKind == "Accept" and a[5].questId == 181,
+  "unlock the delivery before taking it to Darkshire")
+check(#s.log == 0 and s.completed[160] and s.completed[134] and s.completed[181] and seconds < 400,
+  "finish all three rewards in one crossing of Duskwood")
+plain(snaps[1], function(x) x.skippedStops[160] = true end, "ignore a skipped branch")
+
+a, snaps = play(1,36,18220,405,66.66,10.93,{1459,1454,1382,1385},{261,5501,5821,94841},{1458})
+check(a[1].questId == 261 and a[1].circuitQuestId == 1382, "carry the hunt between two distant deliveries")
+plain(snaps[1], function(x) table.remove(x.questLog, 4) end, "one destination cannot justify this trip")
+plain(snaps[1], function(_, t) t.tripPickupLimit = 0 end, "respect the hunt search limit")
+
+-- The ready reward already earns its maximum age credit. Charge that
+-- credit against the net saving, including the return to this camp.
+a, snaps = play(1,36,42356,405,36.22,79.25,{-1459,1455,261,6161,-5821,-1369,1370},{5943,6132,6134},{1458,1384},{[6161]=1})
+local function aged(x)
+  for _, entry in ipairs(x.questLog) do
+    if entry.questId == 1459 then entry.readySince = x.timeSeconds - 2400 end
+  end
+end
+local pick = replan(snaps[1], aged)
+check(pick.questId == 261 and pick.stepKind == "Kill" and pick.circuitQuestId == 1459
+  and pick.circuitSaving >= 60 and pick.circuitSaving < 70, "finish the hunt on the way to the collection")
+plain(snaps[1], function(x,t) aged(x) t.turnInStalenessCapSeconds = 700 end, "respect higher age credit")
+
+a, snaps = play(1,37,19261,405,51.61,84.32,{-1466},{5943,5501,79229,6132,1373},{1459})
+check(a[1].questId == 5943 and a[1].circuitQuestId == 1466, "include the caravan before returning north")
+plain(snaps[1], function(x) x.timeSeconds = nil end, "no return comparison with an unknown clock")
+
+a, snaps, s, seconds = play(5,38,63921,16591,65.41,74,{95975,95121,-95118},{94857,94923,94999,95983,96063,96081},{95957},{[95121]=1})
+check(a[1].questId == 95121 and a[1].objectiveIndex == 2 and a[1].circuitQuestId == 95118,
+  "finish the remaining field objective first")
+check(a[2].questId == 95975 and a[2].stepKind == "Collect", "finish the other field job")
+check(a[3].questId == 95975 and a[3].stepKind == "TurnIn" and a[3].circuitQuestId == 95121,
+  "collect the near reward before the two in town")
+check(#s.log == 0 and s.completed[95121] and s.completed[95118] and s.completed[95975]
+  and seconds < 760, "complete the Riverglades trip in one return")
+print("Trip gaps", passed, failed)
+assert(failed == 0)

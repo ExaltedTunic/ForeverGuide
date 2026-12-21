@@ -1,0 +1,10 @@
+# Live RouteHints overrides for WoW Forever 1-60 world data.
+# Add curated route hints here using the Milestone 1 schema:
+#   - hint_id: ...
+#     scope_type: quest|chain|zone|dungeon
+#     scope_id: ...
+#     action: include|exclude|prefer|avoid
+#     weight_adjust: ... (only for prefer or avoid)
+#     reason: ...
+#     author: ExaltedTunic
+#     date: 2026-11-22

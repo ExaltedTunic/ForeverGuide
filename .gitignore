@@ -1,0 +1,23 @@
+# Generated or locally licensed data
+/Addon/Data/Live/
+/tools/inputs/
+/tools/fixtures/
+/tools/*report*.txt
+/build/
+/dist/
+*.zip
+*.log
+*.bundle
+*.json
+*.csv
+*.jsonl
+*.jl
+__pycache__/
+*.pyc
+.env*
+*.key
+*.pem
+*.pfx
+/SavedVariables/
+/logs/
+/probe-data/

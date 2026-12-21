@@ -1,0 +1,70 @@
+## Interface: 16001
+## Title: ForeverGuide
+## Notes: Adaptive quest planner and duo sync navigator for WoW Forever 1-60
+## Author: ExaltedTunic
+## Version: 0.3.2
+## SavedVariables: ForeverGuideDB
+## SavedVariablesPerCharacter: ForeverGuideCharDB
+## OptionalDeps: EllesmereUI
+## X-License: GPL-3.0-or-later
+
+Data\Tuning.lua
+Data\Live\Quests_1.lua
+Data\Live\Quests_2.lua
+Data\Live\Quests_3.lua
+Data\Live\Quests_4.lua
+Data\Live\Quests_5.lua
+Data\Live\Quests_6.lua
+Data\Live\Quests_7.lua
+Data\Live\Prereqs.lua
+Data\Live\TravelGraph.lua
+Data\Live\BridgeChains.lua
+Data\Live\Dungeons.lua
+Data\Live\RouteHints.lua
+Data\Live\Zones.lua
+Data\Live\Inns.lua
+Data\Live\UtilityNpcs.lua
+Data\Live\Pets.lua
+Data\Live\ItemSources.lua
+Data\Live\Manifest.lua
+
+Core\Distance.lua
+Core\Eligibility.lua
+Core\Planner.lua
+Core\Hysteresis.lua
+Core\Proposal.lua
+Core\PetGuide.lua
+Core\TownStop.lua
+Core\TravelRouter.lua
+Core\DeathSkip.lua
+Core\Automation.lua
+Core\Capture.lua
+Core\Recorder.lua
+Core\PartySync.lua
+Core\Regions.lua
+Core\State.lua
+Core\ApiCompat.lua
+Core\SoundCues.lua
+Core\MerchantAssist.lua
+Core\XpTracker.lua
+Core\Publication.lua
+
+UI\Theme.lua
+UI\Bindings.lua
+UI\PartyStatus.lua
+UI\DungeonPanel.lua
+UI\CleanupDrawer.lua
+UI\TownStopPanel.lua
+UI\SettingsPanel.lua
+UI\Arrow.lua
+UI\Compass.lua
+UI\MapPins.lua
+UI\Viewer.lua
+UI\ActionPrompt.lua
+UI\StarterAlert.lua
+UI\ShareOfferPrompt.lua
+UI\MinimapButton.lua
+UI\WorldTooltips.lua
+UI\TaxiHighlight.lua
+
+Core\Init.lua

@@ -1,0 +1,8 @@
+<Bindings>
+  <Binding name="CLICK ForeverGuideSecureTargetBtn:LeftButton" header="FOREVERGUIDE">
+    -- Secure click binding: the binding system clicks the Viewer's secure target button.
+  </Binding>
+  <Binding name="CLICK ForeverGuideSecureItemBtn:LeftButton" header="FOREVERGUIDE">
+    -- Secure click binding: the binding system clicks the Viewer's secure item button.
+  </Binding>
+</Bindings>
