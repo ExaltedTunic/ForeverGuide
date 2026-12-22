@@ -120,7 +120,7 @@ def validate_campaign(base, seed, trial, order):
     validate_order(seed, trial, order)
 
 
-def search(root, args, source, target):
+def prepare_search(root, source, target):
     world = root / "world"
     run(root, LUA, "tools/itinerary_export.lua", source, output=world)
     base = json.loads(source.read_bytes())
@@ -133,6 +133,11 @@ def search(root, args, source, target):
     if not binary.exists():
         run(root, os.environ.get("CXX", "c++"), "-std=c++17", "-O3",
             ROOT / "tools/itinerary_search.cpp", "-o", binary)
+    return binary, world
+
+
+def search(root, args, source, target):
+    binary, world = prepare_search(root, source, target)
     # Each new pass starts with the previous legal order. It can move
     # individual pickups independently and relocate entire zone visits.
     if target == 60:
@@ -199,6 +204,74 @@ def campaign_seed(root, logs, baseline):
     raise ValueError("no quest-only seed to 60, leaving the installed route unchanged")
 
 
+def compact(root, args, source, order):
+    """Reopen verified visits with their binds. Never treat a bind as a quest."""
+    binary, world = prepare_search(root, source, 60)
+    prefix = world.read_bytes().rsplit(b"ROUTE", 1)[0]
+    passes = [("join", 155000, 33), ("consolidate", 160000, 5),
+              ("explore", 260000, 113), ("windows", 20000, 40), ("settle", 160000, 22)]
+    for name, rounds, seed in passes:
+        rows = order.read_bytes()
+        world.write_bytes(prefix + f"ROUTE {len(rows.splitlines())}\n".encode() + rows)
+        budget = rounds if args.iterations is None else args.iterations
+        flags = ["sequence"] if args.no_binds else []
+        run(root, binary, "60", str(budget), str(args.seed + seed - 9), name, *flags)
+        order = root / (name + ".order")
+        run(root, LUA, "tools/itinerary_bridges.lua", source, root / "sequence", output=order)
+    return order, root / "windows.order"
+
+
+def validate_compaction(control, trial, rows):
+    # An equal-work comparison against the quest-only run, independent of
+    # the legacy camp price. A reduced crossing count alone is insufficient.
+    validate(control, trial, rows)
+    for key in ("questZoneChanges", "travelSeconds"):
+        if trial[key] >= control[key]:
+            raise ValueError("no saving in " + key)
+    if (trial["milestones"]["41"] > control["milestones"]["41"]
+            or trial["zoneTransitions"] > control["zoneTransitions"]):
+        raise ValueError("slower opening or more transport transitions")
+
+
+def optimize_campaign(root, logs, args, base, source):
+    seed = json.loads(source.read_bytes())
+    initial = args.order or args.start_order or search(root, args, source, 60)
+    rows = compile_order(root, source, initial)
+    control = simulate(root, logs, args.character, 60, "campaign")
+    validate_campaign(base, seed, control, rows)
+    if args.order:
+        return initial, control
+    prior = (root / LIVE).read_bytes()
+    for candidate in compact(root, args, source, initial):
+        name = candidate.stem
+        try:
+            rows = compile_order(root, source, candidate)
+        except subprocess.CalledProcessError:
+            print(f"Skipping {name} after failed compilation")
+            continue
+        try:
+            trial = simulate(root, logs, args.character, 60, name)
+        except subprocess.CalledProcessError as err:
+            if err.returncode != 2:
+                raise
+            print(f"Rejected {name} after a stalled replay")
+            continue
+        try:
+            validate_campaign(base, seed, trial, rows)
+            validate_compaction(control, trial, rows)
+        except ValueError as err:
+            print(f"Rejected {name} ({err})")
+            continue
+        print(f"Quest-zone changes {control['questZoneChanges']} -> {trial['questZoneChanges']}, "
+              f"saved {control['targetSeconds'] - trial['targetSeconds']:.0f} quest-only seconds")
+        (logs / "campaign.json").replace(logs / "unmerged.json")
+        shutil.copyfile(logs / (name + ".json"), logs / "campaign.json")
+        return candidate, trial
+    (root / LIVE).write_bytes(prior)
+    print("No verified visit savings. Keeping the validated quest-only control.")
+    return initial, control
+
+
 def build(root, args):
     logs = ROOT / "build" / "itinerary" / args.character / str(args.target)
     logs.mkdir(exist_ok=True, parents=True)
@@ -214,10 +287,7 @@ def build(root, args):
         if base["observations"]["character"] != args.character:
             raise ValueError("baseline character mismatch")
         source = campaign_seed(root, logs, baseline)
-        order = args.order or search(root, args, source, 60)
-        rows = compile_order(root, source, order)
-        trial = simulate(root, logs, args.character, 60, "campaign")
-        validate_campaign(base, json.loads(source.read_bytes()), trial, rows)
+        order, trial = optimize_campaign(root, logs, args, base, source)
     else:
         order, base, trial = short_route(root, logs, args, args.target, args.order)
     (logs / "validated.order").write_bytes(order.read_bytes())
@@ -232,6 +302,7 @@ def main():
                         default="NightElfHunter")
     parser.add_argument("--target", type=int, help="60 for the solo campaign, 2 to 41 for a shorter route")
     parser.add_argument("--order", type=Path, help="revalidate a previously saved order")
+    parser.add_argument("--start-order", type=Path, help="revalidate and improve a saved level 60 route")
     parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
     parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
     parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
@@ -245,6 +316,10 @@ def main():
         parser.error("invalid level or search budget")
     if args.refine and (args.target == 60 or args.order):
         parser.error("--refine requires a new short search")
+    if args.start_order:
+        if args.target != 60 or args.order or args.no_binds:
+            parser.error("--start-order requires a level 60 search with saved binds")
+        args.start_order = args.start_order.resolve(strict=True)
     if args.baseline:
         if args.target != 60:
             parser.error("--baseline requires a level 60 target")

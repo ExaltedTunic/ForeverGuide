@@ -373,7 +373,9 @@ static bool limitedInsertion() {
   return pass == Pass::Campaign || pass == Pass::Pace;
 }
 static const double HMIN = 120, BINDS = 5;
-static const int CAP = 17;
+// Keep three slots free during pool construction. In the final strict
+// solo search we can borrow two, but still leave one for unexpected offers.
+static int CAP = 17;
 static bool NT = false;
 static inline int apt(int a) {
   int q = a >> 4, k = a & 15;
@@ -395,7 +397,7 @@ static bool triv(const Qu &u, int L) {
 }
 struct Ev {
   int fights = 0;
-  double T = 1e18, travel = 0, work = 0;
+  double early = 0, T = 1e18, travel = 0, work = 0;
   int end = 0, hearth = 0, zch = 0, bad = -1, why = 0, turn = 0;
   double sumlog = 0;
 };
@@ -627,6 +629,7 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
         return e;
       }
       e.T = doneAt;
+      e.early = early;
       if (pass == Pass::Pace)
         e.T += e.zch * zoneCost + early * 0.5;
       e.end = i + 1;
@@ -917,10 +920,322 @@ static void polish(VI &path, int limit, int rounds, mt19937 &rng) {
   }
 }
 
+struct VisitScore {
+  int heat, crossing;
+  double first41;
+  double operator()(const Ev &v) const {
+    return v.T + v.zch * crossing + v.early * first41;
+  }
+};
+
+// Group ready work with another visit and optimize the approaches between
+// visits. The full level-one replay prices each candidate including inns.
+static void visits(VI &path, int limit, int rounds, mt19937 &rng,
+                   const VisitScore &goal) {
+  Wk w, trial;
+  Ev e = eval(path, w, true);
+  const int n = path.size();
+  if (n < 4)
+    return;
+  uniform_real_distribution<double> u(0, 1);
+  auto pick = [&](int k) { return int(k * u(rng)); };
+  VI x, cur = path, bounds, z(n), slot(nQ * 16, -1);
+  vector<VI> before(nQ * 16), after(nQ * 16);
+  auto edge = [&](int a, int b) {
+    before[b].push_back(a);
+    after[a].push_back(b);
+  };
+  for (int q = 0; q < nQ; q++) {
+    int id = q * 16;
+    edge(id, id + 15);
+    for (int i = 0; i < int(Q[q].o.size()); i++) {
+      edge(id, id + 1 + i);
+      edge(id + 1 + i, id + 15);
+      if (Q[q].o[i].src >= 0)
+        edge(Q[q].o[i].src * 16 + 15, id + 1 + i);
+    }
+    for (auto &g : Q[q].pre)
+      if (g.size() == 1 && g[0] >= 0)
+        edge(g[0] * 16 + 15, id);
+  }
+  // Refresh these indices only after an accepted move. Keep the final
+  // action fixed so removing a detour cannot also drop the last reward.
+  auto refresh = [&]() {
+    bounds.clear();
+    for (int i = 0; i < n; i++) {
+      z[i] = P[apt(cur[i])].z;
+      if (i == 0 || z[i] != z[i - 1])
+        bounds.push_back(i);
+      if (cur[i] < nQ * 16)
+        slot[cur[i]] = i;
+    }
+    bounds.push_back(n - 1);
+  };
+  refresh();
+  double score = goal(e), best = score;
+  VI group, mark(n, -1);
+  for (int step = 0; step < rounds; step++) {
+    const double temp = goal.heat * pow(0.003, double(step) / rounds);
+    int v = pick(bounds.size() - 1), a = bounds[v], b = bounds[v + 1],
+        mode = pick(10);
+    if (a >= b)
+      continue;
+    if (mode < 6) {
+      int gap = -1;
+      if (mode < 4) {
+        int dir = pick(2) ? 1 : -1;
+        int j = v + dir;
+        int skip = pick(3) == 0 ? 1 : 0;
+        while (j >= 0 && j + 1 < int(bounds.size()) &&
+               abs(bounds[j] - a) < 750) {
+          if (z[bounds[j]] == z[a] && skip-- == 0) {
+            gap = pick(2) ? bounds[j] : bounds[j + 1];
+            if (pick(3) == 0)
+              gap = bounds[j] + pick(bounds[j + 1] - bounds[j] + 1);
+            break;
+          }
+          j += dir;
+        }
+      } else {
+        int j = v + pick(11) - 5;
+        if (j >= 0 && j < int(bounds.size()))
+          gap = bounds[j];
+      }
+      if (gap < 0 || (a <= gap && gap <= b))
+        continue;
+      if (pick(3) == 0) {
+        if (pick(2))
+          a += pick(b - a);
+        else
+          b -= pick(b - a);
+      }
+      // Moving a visit earlier pulls in any missing mandatory pickups
+      // and prerequisites. A delay also delays dependent actions. The
+      // evaluator still checks alternatives, XP, slots and actual flights.
+      group.clear();
+      auto add = [&](int idx) {
+        if (idx >= 0 && mark[idx] != step) {
+          mark[idx] = step;
+          group.push_back(idx);
+        }
+      };
+      for (int i = a; i < b; i++)
+        add(i);
+      for (int i = 0; i < int(group.size()); i++) {
+        int act = cur[group[i]];
+        if (act >= nQ * 16)
+          continue;
+        if (gap < a) {
+          for (int pre : before[act])
+            if (slot[pre] >= gap)
+              add(slot[pre]);
+        } else {
+          for (int post : after[act])
+            if (slot[post] < gap)
+              add(slot[post]);
+        }
+      }
+      int lo = min(a, gap), hi = max(b, gap);
+      x = cur;
+      int p = lo;
+      for (int phase = 0; phase < 2; phase++) {
+        bool move = (gap < a) == (phase == 0);
+        for (int i = lo; i < hi; i++)
+          if ((mark[i] == step) == move)
+            x[p++] = cur[i];
+      }
+    } else {
+      if (mode == 6) {
+        int j = v + 1 + pick(4);
+        if (j + 1 >= int(bounds.size()))
+          continue;
+        a = bounds[v];
+        b = bounds[j + 1];
+      } else {
+        if (b - a < 2)
+          continue;
+        a += pick(b - a - 1);
+        b = a + 2 + pick(min(30, b - a - 1));
+      }
+      int m = mode == 6 ? bounds[v + 1] : a + 1 + pick(b - a - 1);
+      x = cur;
+      rotate(x.begin() + a, x.begin() + m, x.begin() + b);
+    }
+    if (x == cur)
+      continue;
+    Ev r = eval(x, trial, false);
+    if (r.T >= 1e11 || r.fights > limit)
+      continue;
+    double value = goal(r);
+    if (value < score || u(rng) < exp((score - value) / temp)) {
+      cur.swap(x);
+      score = value;
+      refresh();
+      if (score < best - 0.01) {
+        best = score;
+        path = cur;
+      }
+    }
+  }
+}
+
+// Optimize small windows between fixed endpoints. Price each directed gap
+// including the exit. Approximate connections can only nominate proposals.
+static void windows(VI &path, int limit, int rounds, mt19937 &rng,
+                    const VisitScore &goal) {
+  const int K = 11, n = path.size();
+  if (n < K + 2)
+    return;
+  vector<float> dist((1 << K) * K);
+  vector<int> prev((1 << K) * K), load(1 << K);
+  Wk state, probe;
+  auto ev = eval(path, state, true);
+  double clock = goal(ev);
+  for (int it = 0; it < rounds; it++) {
+    int m = 7 + rng() % (K - 6);
+    int off = rng() % (n - m);
+    const int all = (1 << m) - 1;
+    int mask[K] = {}, slots[K] = {}, p[K + 2];
+    for (int i = 0; i < m; i++) {
+      int a = path[off + i], q = a >> 4, k = a & 15;
+      p[i] = apt(a);
+      if (q >= nQ)
+        continue;
+      slots[i] = k == 0 ? 1 : k == 15 ? -1 : 0;
+      for (int j = 0; j < m; j++)
+        if (j != i) {
+          int b = path[off + j], y = b >> 4, h = b & 15;
+          if ((y == q && (h == 0 || k == 15)) ||
+              (k > 0 && k < 15 && Q[q].o[k - 1].src == y && h == 15))
+            mask[i] |= 1 << j;
+          if (k == 0 && h == 15)
+            for (const VI &g : Q[q].pre)
+              if (g.size() == 1 && g[0] == y)
+                mask[i] |= 1 << j;
+        }
+    }
+    p[m] = off ? apt(path[off - 1]) : homeP;
+    p[m + 1] = apt(path[off + m]);
+    float gap[K + 2][K + 2];
+    for (int i = 0; i <= m; i++)
+      for (int j = 0; j <= m + 1; j++) {
+        gap[i][j] = TA[state.lv[off] >= SPLV][p[i] * (size_t)nP + p[j]] +
+                    (P[p[i]].z == P[p[j]].z ? 0 : goal.crossing);
+      }
+    auto cost = [&](int subset, int i) -> float & {
+      return dist[subset * K + i];
+    };
+    fill_n(dist.begin(), (all + 1) * K, INF);
+    load[0] = state.lg[off];
+    // Subset DP tracks the cheapest arrival for every last action.
+    // The active log size is independent of order inside the subset.
+    for (int subset = 0; subset < all; subset++) {
+      if (subset) {
+        int h = __builtin_ctz(subset);
+        load[subset] = load[subset ^ (1 << h)] + slots[h];
+      }
+      for (int bits = all ^ subset; bits; bits &= bits - 1) {
+        int i = __builtin_ctz(bits);
+        if ((mask[i] & ~subset) || load[subset] + slots[i] > CAP)
+          continue;
+        int next = subset | (1 << i);
+        float value = INF;
+        int last = -1;
+        if (!subset)
+          value = gap[m][i];
+        for (int prevs = subset; prevs; prevs &= prevs - 1) {
+          int j = __builtin_ctz(prevs);
+          float c = cost(subset, j) + gap[j][i];
+          if (c < value) {
+            last = j;
+            value = c;
+          }
+        }
+        cost(next, i) = value;
+        prev[next * K + i] = last;
+      }
+    }
+    int last = -1;
+    float best = INF;
+    for (int j = 0; j < m; j++)
+      if (cost(all, j) + gap[j][m + 1] < best) {
+        last = j;
+        best = cost(all, j) + gap[j][m + 1];
+      }
+    if (last < 0)
+      continue;
+    VI x = path;
+    int subset = all;
+    for (int j = m - 1; j >= 0; j--) {
+      x[off + j] = path[off + last];
+      int h = prev[subset * K + last];
+      subset ^= 1 << last;
+      last = h;
+    }
+    if (path == x)
+      continue;
+    auto r = eval(x, probe, true, clock);
+    if (r.T > 1e11 || r.fights > limit || goal(r) + 0.05 >= clock)
+      continue;
+    path.swap(x);
+    swap(state, probe);
+    clock = goal(r);
+  }
+}
+
+// A bind placed for the old visit order can be redundant or displaced.
+// Try dropping it or binding at another nearby inn with full cooldowns.
+static void bindSweep(VI &path) {
+  Wk state;
+  Ev start = eval(path, state, false);
+  double best = start.T;
+  for (int step = 0; step < 10; step++) {
+    VI winner, base = path;
+    double cost = best - 25;
+    auto consider = [&](VI &t) {
+      Ev test = eval(t, state, false, cost);
+      if (test.T < cost) {
+        winner = t;
+        cost = test.T;
+      }
+    };
+    int count = 0;
+    for (int i = 0; i < int(base.size()); i++)
+      if ((base[i] >> 4) >= nQ) {
+        count++;
+        VI t = base;
+        t.erase(t.begin() + i);
+        consider(t);
+      }
+    if (count < 20) {
+      for (int i = 1; i < int(base.size()); i++) {
+        int a = apt(base[i - 1]), b = apt(base[i]);
+        for (int k = 0; k < int(inns.size()); k++) {
+          int inn = inns[k];
+          if (P[a].z != P[inn].z && P[b].z != P[inn].z)
+            continue;
+          auto &w = TA[1];
+          if (w[a * (size_t)nP + inn] + w[inn * (size_t)nP + b] >
+              w[a * (size_t)nP + b] + 70)
+            continue;
+          VI t = base;
+          t.insert(t.begin() + i, (nQ + k) * 16);
+          consider(t);
+        }
+      }
+    }
+    if (winner.empty())
+      break;
+    path.swap(winner);
+    best = cost;
+  }
+}
+
 // The wrapper generates world and bounds.txt in an isolated build directory.
 int main(int argc, char **argv) {
   if (argc < 4 || argc > 6)
     return 1;
+  string refine;
   if (argc >= 5) {
     string name(argv[4]);
     if (name == "visits")
@@ -929,11 +1244,17 @@ int main(int argc, char **argv) {
       pass = Pass::Campaign;
     else if (name == "pace")
       pass = Pass::Pace;
-    else if (name != "initial")
+    else if (name == "join" || name == "consolidate" || name == "explore" ||
+             name == "windows" || name == "settle") {
+      refine = name;
+      if (name != "join")
+        CAP = 19;
+    } else if (name != "initial")
       return 1;
   }
   if (argc == 6 && string(argv[5]) != "sequence")
     return 1;
+  bool refinement = !refine.empty();
   TARGET = stoi(argv[1]);
   int iterations = stoi(argv[2]), seed = stoi(argv[3]);
   if (TARGET < 2 || TARGET > 60 || iterations < 0)
@@ -1170,9 +1491,22 @@ int main(int argc, char **argv) {
     }
     deadline[i * 16 + rstep] = max(bound, rlevel);
   }
+  // A saved order may already have used the wider budget.
+  if (refine == "join") {
+    int open = 0;
+    for (auto [id, k] : raw) {
+      if (id != 0)
+        open += (k == 0) - (k == 9);
+      CAP = min(19, max(CAP, open));
+    }
+  }
   VI R;
   vector<bool> paid(nQ, false);
   for (auto [id, k] : raw) {
+    if (id == 0 && refinement && k < 0 && k >= -int(inns.size())) {
+      R.push_back((nQ - k - 1) * 16);
+      continue;
+    }
     int i = ix(id);
     if (i < 0 || k < 0 || (k != 9 && k > int(Q[i].o.size())))
       return 2;
@@ -1186,7 +1520,7 @@ int main(int argc, char **argv) {
     return 3;
   int maxFights = e.fights;
   for (size_t i = 0; i < R.size(); i++) {
-    if ((R[i] & 15) == 0 && triv(Q[R[i] >> 4], w.lv[i]))
+    if ((R[i] >> 4) < nQ && (R[i] & 15) == 0 && triv(Q[R[i] >> 4], w.lv[i]))
       Q[R[i] >> 4].exempt = w.lv[i];
   }
   NT = true;
@@ -1196,7 +1530,7 @@ int main(int argc, char **argv) {
   double bT = e.T, cT = e.T;
   int maxRuin = pass == Pass::Pace ? 9 : limitedInsertion() ? 11 : 22;
   const double heat = pass == Pass::Pace ? 90 : limitedInsertion() ? 100 : 400;
-  for (int iteration = 0; iteration < iterations; iteration++) {
+  for (int iteration = 0; !refinement && iteration < iterations; iteration++) {
     if (limitedInsertion() && iteration > 0 && iteration % 9000 == 0) {
       polish(B, maxFights, 36000, r);
       C = B;
@@ -1426,6 +1760,28 @@ int main(int argc, char **argv) {
         out << Q[q].id << " " << (k == 15 ? 9 : k) << "\n";
     }
   };
+  if (refinement) {
+    // First join visits within the old slot budget. Widen the budget
+    // before trying larger moves. Cool down and revisit inn locations
+    // only after changing the order of quest work.
+    if (refine == "join")
+      visits(B, maxFights, iterations, r, {36, 1250, 0.8});
+    if (refine == "consolidate")
+      visits(B, maxFights, iterations, r, {42, 1230, 0.75});
+    if (refine == "explore")
+      visits(B, maxFights, iterations, r, {85, 1100, 0.5});
+    if (refine == "windows")
+      windows(B, maxFights, iterations, r, {0, 520, 0.6});
+    if (refine == "settle") {
+      VisitScore goal{12, 860, 0.5};
+      visits(B, maxFights, iterations, r, goal);
+      windows(B, maxFights, 16000, r, goal);
+      if (argc == 5)
+        bindSweep(B);
+    }
+    writeOrder(B, "sequence");
+    return 0;
+  }
   if (pass != Pass::Initial)
     polish(B, maxFights, pass == Pass::Visits ? 60000 : 160000, r);
   writeOrder(B, "sequence");

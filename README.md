@@ -36,7 +36,7 @@ The planner compares distant offers on a common estimate so patchy map coverage 
 
 ### Build a solo itinerary
 
-The Night Elf Hunter optimizer now searches through 60 by default. It plans enough quest work before 48 to keep leveling without a camp. It takes longer to reach 41 than the short route. See the [measured tradeoffs](BENCHMARKS.md#060-quest-only-campaign). The standard build without `--optimize-route` still uses the adaptive planner.
+The Night Elf Hunter optimizer now searches through 60 by default. It plans enough quest work before 48 to keep leveling without a camp. It takes longer to reach 41 than the short route. See the [measured tradeoffs](BENCHMARKS.md#061-fewer-return-trips). The standard build without `--optimize-route` still uses the adaptive planner.
 
 Use Lua 5.1 and a C++17 compiler locally. Set `LUA` and `CXX` if the executables are outside your path. The optimizer runs several strict simulations and search passes. The game loads only the resulting Lua advice.
 
@@ -52,6 +52,8 @@ python3 tools/build_pack.py --out build/ForeverGuide.zip
 ```
 
 The first stage reproduces the previous short route and benchmarks its continuation with a simulated camp cost of 60 seconds per fight. The new search draws on eligible solo quests before their rewards decay. It tests changes to pickup order, zone visits and hearth binds. The final strict replay has camps disabled. Installation requires a faster finish with no extra total fights, missing actions, repairs or skipped binds. If no route passes, the optimizer reports failure and leaves the current itinerary file in place. A fresh data build starts with an empty itinerary.
+
+The full campaign also compares the initial quest-only route with a second pass that groups repeat visits. That pass may use 19 quest slots, leaving one free. Its strict replay must keep the same quest actions, use no more fights, reduce travel and quest-zone changes, finish sooner and reach 41 at least as fast. If neither proposed order passes, the optimizer keeps the validated initial route. To rerun this step on a saved order, use `--target 60 --baseline prior60.json --start-order previous.order` with the same original comparison report and terrain.
 
 * Use `--target 41 --refine` with `tools/itinerary.py` to prioritize early speed. This hands control back to the adaptive planner at 41. It can still run out of quests later.
 * Each build carries one profile. `NightElfDruid` and `OrcHunter` default to 41 and require matching faction terrain. Only the solo Night Elf Hunter has a measured quest-only route to 60.

@@ -719,3 +719,71 @@ Use the [solo build instructions](README.md#build-a-solo-itinerary) with a match
 To search with the same opening, use `python3 tools/itinerary.py --target 60 --baseline prior60.json`. Add `--order validated.order` to check the saved order directly. The initial search ran 37,000 iterations with seed 9, then a visit pass, a 31,500-iteration pass with seed 21 and two passes of 26,000 and 33,000 iterations with seeds 3 and 39. The last two add 170 seconds per quest-zone change and half the time to 41 to the search score. These terms do not enter the reported clocks. A new local baseline can yield a different pool and finish.
 
 The extended and public walking tables were `389fb0b45fc8e6ae` and `d416850fbd81891f`. For the short result we refined the 0.5.0 extended release order without binds for 24,000 iterations with seed 21 and searched binds again. Revalidate with `--target 41 --order PATH`. Run `tools/compare_trips.lua` with locally held reference, control, short and campaign reports in that order. The frozen and wider comparison tables were `4684a75631d34c03` and `df959578520cedcd`. Only aggregate comparison results are published.
+
+## 0.6.1 fewer return trips
+
+The full solo Night Elf Hunter simulation reached level 60 in **109:31:41**, saving **3:04:14** against 0.6.0. All of the saving came from travel. Both versions completed the same 4,343 quest actions, including 1,337 rewards, with 5,134 quest fights, zero camp kills, zero recoveries and no injected XP. The new order reached 41 **37:37 sooner**. These are simulated times.
+
+### Where the 338 changes came from
+
+A change counts consecutive quest actions in different zones. The earlier 242-change run on 0.5.0 did 1,204 fewer actions and used 2,140 camp fights. The quest-only campaign kept more work spread across levels. Its optimizer also tended to leave a pickup or reward behind when moving a whole visit would have broken a prerequisite or filled the 17-slot search budget. The 338 changes connected 339 visits, including 81 visits of just one or two actions. Only 28 changes closed an immediate A to B to A return.
+
+The new search moves dependent actions with the visit, carrying at most 19 quests during final refinement. It keeps the observed flight graph, XP, log, prerequisite and combat checks in the proposal evaluator. It also reorders windows of 7 to 11 actions between fixed endpoints, charges the onward leg and revisits hearth choices. The addon still checks the actual log and prices each live instruction. One free slot gives less room for extra player pickups than the previous three. Partner play remains optional.
+
+For example, 0.6.0 went from Stonetalon to Stormwind just to turn in quest 97237 and later stopped in Stormwind solely to pick up 344. Both are now part of one 17-action Stormwind visit. A two-reward visit to Ashenvale for 5321 and 5713 now fits in a 28-action visit. Stormwind visits fell from 25 to 19, Stranglethorn from 18 to 12 and Duskwood from 13 to 8.
+
+### Same-work campaign results
+
+| Metric | Extended 0.6.0 | Extended 0.6.1 |
+| --- | ---: | ---: |
+| Level 41 | 56:30:25 | 55:52:48 |
+| Level 48 | 77:14:43 | 75:15:20 |
+| Level 49 | 80:10:27 | 78:07:25 |
+| Level 60 | 112:35:55 | 109:31:41 |
+| Travel | 70:48:58 | 67:44:44 |
+| Quest-zone changes | 338 | 279 |
+| All modeled travel transitions | 611 | 541 |
+| Visits with one or two actions | 81 | 56 |
+| Visits for one quest only | 66 | 39 |
+| Immediate returns | 28 | 22 |
+| Mean / peak log | 13.18 / 17 | 14.78 / 19 |
+| Hearth uses / binds | 61 / 20 | 65 / 20 |
+| Measured walk hits / attempts | 1,802 / 3,256 | 1,746 / 3,208 |
+| Risk penalties excluded from clock | 11,880 s | 12,480 s |
+
+The release replay followed every action and bind with zero repairs. The last reward cleared level 60 by 172 modeled XP. XP and travel remain estimates. A player who skips work or earns less XP can diverge. The higher risk penalty and slightly lower share of measured walks are reasons to verify the result in game.
+
+### Comparison across all 40 guide chapters
+
+The old comparison tool stopped replay at 41 and used an early quest sample. The local archive contains later chapters. We followed the solo Alliance Night Elf Hunter 1x branch through the final 59–60 chapter. The primary result below uses only explicitly ordered pickups, objectives and rewards common to all three orders, with identical work and coordinates. Each of the 40 chapters supplied at least one matched reward. No reference actions entered search or the addon.
+
+| Comparison | RestedXP | 0.6.0 | 0.6.1 | Gap before | Gap after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 428 quests, 1,462 actions, release terrain | 59:29:56 | 71:53:48 | 68:28:08 | 20.84% | 15.08% |
+| Same work, wider terrain | 59:19:35 | 72:03:20 | 68:36:17 | 21.46% | 15.64% |
+| Historical through 41, 262 quests, 844 actions, frozen | 22:39:15 | 28:15:22 | 27:42:36 | 24.73% | 22.32% |
+| Same early work, wider terrain | 22:42:31 | 28:15:35 | 27:39:48 | 24.44% | 21.82% |
+
+On the 428-quest sample the change count fell from 185 to 157 versus 114 for the reference. Legs between different quest zones still cost about 9:31:23 more than the reference, offset by 51:51 less travel within zones. Quest work took 18:40 longer. This leaves **8:58:12** on this sample. Removing unmatched actions changes adjacency, so these counts cannot be compared directly with 279 on the complete run or 66 on an earlier partial sample.
+
+**Why a complete RestedXP finish time is still unknown.** The archive contains instructions and conditional branches. The text reader followed 1,007 apparent turn-ins and reached 43 simultaneous open quests before matching, an impossible live log. It cannot resolve every condition, optional pickup, skipped quest, inventory check or travel choice. The matched subset fits 20 slots but excludes 579 apparent reference rewards and 909 ForeverGuide rewards. Both orders use fixed level-40 travel, all compatible flights, no hearth or risk surcharge, and the same combat model. This measures ordering only. A total elapsed comparison requires a complete observed or validated executable reference run with XP sources, off-quest work, transport, deviations and a matched start.
+
+### Public-input check
+
+With the same settings on the separate public build, the strict 60 clock fell from 115:59:13 to 109:59:19. Travel fell by 5:59:54. Quest-zone changes dropped from 364 to 287, modeled travel transitions from 675 to 550 and immediate returns from 40 to 14. Both runs completed 1,356 rewards with 5,069 quest fights and zero camp kills. The new replay executed 4,398 actions and 20 binds with zero repairs. It finished with 96 XP to spare.
+
+The public terrain table `d416850fbd81891f` gave a separate 425-quest comparison across the same 40 chapters. Those 1,453 actions took 59:24:31 in the reference order, 74:20:43 in 0.6.0 and 69:52:25 in 0.6.1. The gap fell from 25.14% to 17.62%.
+
+### Reproduce the results
+
+Use a matching local terrain build, the previous validated 60 order and the same 0.5.0 comparison that supplied the initial pool. Run the optimizer with `python3 tools/itinerary.py --target 60 --baseline prior60.json --start-order previous.order`. A fresh search without `--start-order` first builds and verifies the initial route. Each proposed improvement must finish sooner in a strict replay, reduce travel and quest-zone changes, and avoid extra fights, slower leveling to 41 or extra travel transitions. A stalled or divergent proposal cannot replace the validated control.
+
+The default search runs 155,000 visit moves at the old slot limit, then 160,000 and 260,000 proposals with the wider limit. It tests 20,000 local orderings, then 160,000 lower-temperature proposals, 16,000 more windows and up to ten inn changes. The per-stage seeds are 33, 5, 113, 40 and 22. The live addon loads the verified result and performs no native search. Both input sets used this schedule.
+
+For the full-span order comparison, supply a locally authorized guide archive. Select the non-dungeon Alliance Forever group from the first Night Elf chapter through the last 59–60 chapter. The archive used here links to a 43–44 Riverglades entry that is registered as 42–44 Riverglades. We supplied that one explicit title alias. A broken link or a missing final chapter fails the comparison. The parser reads text and filters simple character tags, selected quest guards and includes. It omits explicit profession and dungeon steps, discards unfinished and abandoned work and requires matching objective indices. It never executes the guide or writes its order to the addon.
+
+```sh
+python3 tools/reference_order.py "$ARCHIVE" control60.json trial60.json --group "$GROUP" --start "$FIRST" --end "$LAST" --alias "$LINK=$CHAPTER"
+```
+
+The 428-quest release comparison used table `389fb0b45fc8e6ae`. The wider sensitivity test used `df959578520cedcd`. The historical 41 comparison retained the earlier sample, the 0.5.0 and short orders, and frozen table `4684a75631d34c03`. Reference inputs, local route orders and generated data stay outside this repository.

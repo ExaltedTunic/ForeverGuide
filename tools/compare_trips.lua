@@ -1,4 +1,4 @@
--- Local-only comparison of a reference order through level 41 with two or
+-- Local-only comparison of a reference order through 41 or 60 with two or
 -- more strict runs. Read anonymous action data. Never execute a guide.
 local M = dofile("tools/journey_model.lua")
 local metrics = dofile("tools/journey_metrics.lua")
@@ -9,7 +9,13 @@ local function read(path)
   f:close()
   return data
 end
-assert(#arg >= 3, "usage: compare_trips.lua reference.json control.json candidate.json [more runs]")
+local target = 41
+if arg[1] == "--target" then
+  table.remove(arg, 1)
+  target = tonumber(table.remove(arg, 1))
+  assert(target == 41 or target == 60, "comparison target must be 41 or 60")
+end
+assert(#arg >= 3, "usage: compare_trips.lua [--target 41|60] reference.json control.json candidate.json [more runs]")
 local fg, work = M.load(), M.load()
 local reports, options = {read(arg[1])}
 assert(reports[1].actions and #reports[1].actions > 0, "missing reference actions")
@@ -21,16 +27,17 @@ end
 for i = 2, #arg do
   local report = read(arg[i])
   assert(report.schema == 1 and report.profile == "strict" and not report.stall
-    and report.targetSeconds and report.level >= 41 and #report.recoveries == 0
+    and (target == 41 or (not report.camps and not report.coverage))
+    and report.targetSeconds and report.level >= target and #report.recoveries == 0
     and report.dataVersion == fg.Data.manifest.data_version, "use matching successful strict runs")
   options = options or report.observations
   assert(metrics.sameInputs(report.observations,options), "different character inputs")
   local state = M.newState(work,options)
   for _,a in ipairs(report.actions) do
     apply(state,a)
-    if state.player.level >= 41 then break end
+    if state.player.level >= target then break end
   end
-  assert(state.player.level == 41, "expected an uninterrupted quest run through 41")
+  assert(state.player.level == target, "expected an uninterrupted quest run through "..target)
   reports[i] = {actions=state.actions}
 end
 local common = metrics.commonWork(reports)
@@ -41,7 +48,7 @@ local character = M.character(options)
 local snap = {player={level=40,class=character.class,faction=character.faction},
               flightPaths={}, hearthAvailable=false,hearthCooldownSeconds=0}
 for _,node in pairs(fg.Data.travel.nodes) do M.learnFlight(snap.flightPaths,node,character.faction) end
-local result = {quests=count, data=fg.Data.manifest.data_version,
+local result = {target=target, pricingLevel=40, quests=count, data=fg.Data.manifest.data_version,
                 terrain=fg.Data.terrain and fg.Data.terrain.version, orders={}}
 for i,report in ipairs(reports) do
   local state = M.newState(work,options)

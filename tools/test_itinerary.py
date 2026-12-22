@@ -2,6 +2,11 @@
 
 import copy
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+import subprocess
+import tempfile
 
 import itinerary
 
@@ -135,3 +140,59 @@ class CampaignTests(unittest.TestCase):
         self.base["observations"]["campSeconds"] = 600
         with self.assertRaisesRegex(ValueError, "comparison"):
             self.check()
+
+
+class CompactionTests(unittest.TestCase):
+    def setUp(self):
+        self.base = report()
+        self.base.update(targetLevel=60, level=60, travelSeconds=210, questZoneChanges=9,
+                         zoneTransitions=13, milestones={"41": 200})
+        self.trial = copy.deepcopy(self.base)
+        self.trial.update(targetSeconds=280, travelSeconds=190, questZoneChanges=7,
+                          zoneTransitions=10, itinerary=dict(actions=2, repairs=0, binds=[]))
+
+    def check(self):
+        itinerary.validate_compaction(self.base, self.trial, [(1, 0), (1, 9)])
+
+    def test_full_campaign(self):
+        self.check()
+
+    def test_fewer_changes_alone_are_insufficient(self):
+        for key, value in (("travelSeconds", 210), ("questZoneChanges", 9),
+                           ("zoneTransitions", 14), ("milestones", {"41": 201}),
+                           ("targetSeconds", 301), ("combat", {"fights": 4}),
+                           ("camps", {"fights": 1}), ("level", 48)):
+            with self.subTest(key=key):
+                original = self.trial
+                self.trial = dict(original, **{key: value})
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.trial = original
+
+    def test_rejected_proposals_restore_validated_lua(self):
+        # Neither an incomplete simulation nor a slower result may replace
+        # the verified control, even when the compiler wrote new advice.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            live = root / itinerary.LIVE
+            live.parent.mkdir(parents=True)
+            source = root / "seed.json"
+            source.write_text("{}")
+            start = root / "start.order"
+            candidates = [root / "settle.order", root / "windows.order"]
+            args = SimpleNamespace(order=None, start_order=start, character="NightElfHunter")
+
+            def compile_file(root, source, order):
+                live.write_text(order.name)
+                return [(1, 0), (1, 9)]
+
+            stalled = subprocess.CalledProcessError(2, ["lua"])
+            slow = dict(self.trial, targetSeconds=310)
+            with mock.patch.object(itinerary, "compile_order", side_effect=compile_file), \
+                    mock.patch.object(itinerary, "compact", return_value=candidates), \
+                    mock.patch.object(itinerary, "validate_campaign"), \
+                    mock.patch.object(itinerary, "simulate", side_effect=[self.base, stalled, slow]):
+                order, report = itinerary.optimize_campaign(root, root, args, {}, source)
+            self.assertEqual(order, start)
+            self.assertEqual(report, self.base)
+            self.assertEqual(live.read_text(), start.name)
