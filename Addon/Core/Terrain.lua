@@ -148,6 +148,135 @@ function Terrain.BestFirst(start, jobs, price, threshold)
   return choice, gain
 end
 
+-- Wider logs have too many interleavings for the exact search above.
+-- Each digit records how many stops of that quest were consumed. Two
+-- paths with equal digits and last quest have identical continuations.
+function Terrain.BeamTrip(start, jobs, price, width, forced, exit)
+  if not width or width < 1 or width > 16 or #jobs < 2 or #jobs > 6 then return end
+  local weight, total = {}, 0
+  for i,job in ipairs(jobs) do
+    if #job == 0 or #job > 4 then return end
+    weight[i], total = 5^(i-1), total+#job
+  end
+  if total > 16 then return end
+  local beam = {{at=start, cost=0, code=0}}
+  local function better(a,b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    if a.cost ~= b.cost then return a.cost < b.cost end
+    if a.first ~= b.first then return a.first < b.first end
+    return a.key < b.key
+  end
+  for depth=1,total do
+    local states, nextBeam = {}, {}
+    for _,path in ipairs(beam) do
+      for i,job in ipairs(jobs) do
+        local point = job[math.floor(path.code/weight[i])%5+1]
+        if point and (depth > 1 or not forced or i == forced) then
+          local cost = path.cost + price(path.at,point)
+          if depth == total and exit then cost = cost + price(point,exit) end
+          if cost < math.huge then
+            local code = path.code+weight[i]
+            local key = code*8+i
+            local prev, first = states[key], path.first or i
+            if not prev or cost < prev.cost or cost == prev.cost and first < prev.first then
+              local node = prev or {}
+              if not prev then nextBeam[#nextBeam+1], states[key] = node,node end
+              node.cost, node.first, node.code, node.key, node.at = cost,first,code,key,point
+            end
+          end
+        end
+      end
+    end
+    if #nextBeam == 0 then return end
+    -- Account for the farthest pending stop before pruning. Ranking
+    -- by elapsed time alone can prefer repeated zero-yard hand-ins
+    -- while stranding an entire field group on the opposite ridge.
+    for _,node in ipairs(nextBeam) do
+      local left = 0
+      if depth < total then
+        for i,job in ipairs(jobs) do
+          local stop = job[math.floor(node.code/weight[i])%5+1]
+          if stop then
+            local cost = price(node.at,stop)
+            if cost < math.huge then left = math.max(left,cost) end
+          end
+        end
+      end
+      node.rank = node.cost+left
+    end
+    table.sort(nextBeam,better)
+    for i=#nextBeam,width+1,-1 do nextBeam[i]=nil end
+    beam = nextBeam
+  end
+  return beam[1]
+end
+
+function Terrain.BeamFirst(start, jobs, price, width, threshold)
+  local base = Terrain.BeamTrip(start,jobs,price,width,1)
+  if not base then return end
+  local best = Terrain.BeamTrip(start,jobs,price,width,nil,base.at)
+  if best and best.first ~= 1 and base.cost-best.cost >= threshold and best.cost < base.cost then
+    return jobs[best.first][1], base.cost-best.cost
+  end
+end
+
+-- Compare finishing a visit to leaving for a distant pickup now. Jobs
+-- include the pickup, every remaining field stop, work and the reward.
+-- Projected quests cannot lead and never enter the player's log here.
+function Terrain.Visit(start, player, jobs, onward, price, rate, width, levels, minimum)
+  if width < 1 or width > 16 or #jobs > 12 or #jobs < 2 or rate <= 0 then return end
+  local horizon = math.min(60,player.level+math.min(3,levels))
+  local beam = {{at=start, used=0, time=0, reward=0, level=player.level, xp=player.xp,
+                 bar=player.xpMax, order=0}}
+  local function better(a,b)
+    if a.gain ~= b.gain then return a.gain > b.gain end
+    if a.time ~= b.time then return a.time < b.time end
+    return a.order < b.order
+  end
+  local base = price(start,onward)
+  if base == math.huge then return end
+  local best
+  for depth=1,math.min(#jobs,8) do
+    local nextBeam = {}
+    for _,path in ipairs(beam) do
+      for i,job in ipairs(jobs) do
+        local bit = 2^(i-1)
+        local level = path.level
+        if level < 60 and math.floor(path.used/bit)%2 == 0 and level >= job.opens
+            and level <= job.closes and (path.first or job.live) then
+          local reward, seconds = job.value(level)
+          if reward and reward > 0 then
+            local time = path.time + price(path.at,job.origin) + job.travel + seconds
+            local exit = price(job.last,onward)
+            if time < math.huge and exit < math.huge then
+              local bar, xp = path.bar, path.xp + reward
+              -- Only the first bar is observed. Scale later bars using
+              -- a quadratic approximation and recheck on every replan.
+              while xp >= bar and level < horizon do
+                xp, bar = xp-bar, math.ceil(bar*((level+1)/level)^2)
+                level = level+1
+              end
+              local total = path.reward + reward
+              local node = {at=job.last, used=path.used+bit, first=path.first or job.live,
+                time=time, reward=total, level=level, xp=xp, bar=bar, order=path.order*16+i,
+                gain=total/rate-(time+exit-base), depth=depth}
+              if depth >= 2 and node.gain >= minimum and (not best or better(node,best)) then
+                best = node
+              end
+              if level < 60 and xp < bar then nextBeam[#nextBeam+1] = node end
+            end
+          end
+        end
+      end
+    end
+    if #nextBeam == 0 then break end
+    table.sort(nextBeam,better)
+    for i=#nextBeam,width+1,-1 do nextBeam[i]=nil end
+    beam = nextBeam
+  end
+  return best
+end
+
 -- A partial mesh has much better coverage on trips we have taken before.
 -- Comparing those walks against unmeasured distant alternatives creates
 -- spurious departures. Use a common prior for the frontier and hub bids.

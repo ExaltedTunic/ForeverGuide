@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 import unittest
@@ -33,6 +34,21 @@ class TerrainBuildTests(unittest.TestCase):
         self.assertEqual(walks[terrain.walk_id(b,a)], (707.065,0))
         self.assertIsNone(walks["1,1,1,1,2"])
         self.assertNotEqual(terrain.pack((1,1,0)),terrain.pack((1,0,10000)))
+
+    def test_alternatives_within_a_visit(self):
+        actions = [dict(x=x,y=1,zoneId=z) for x,z in
+                   [(1,11),(2,11),(3,11),(4,11),(5,11),(6,10),(7,11)]]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("terrain.subprocess.check_output",return_value=""), \
+                patch("terrain.world",side_effect=lambda _,p:p[1:]):
+            path = Path(tmp)/"journey"
+            path.write_text(json.dumps(dict(profile="strict",targetSeconds=3,actions=actions)))
+            pairs = terrain.select({11:object()},"Alliance",set(),[path])
+            a,b,c = (11,100,100),(11,500,100),(11,700,100)
+            self.assertIn((a,b),pairs)
+            self.assertIn((b,a),pairs)
+            self.assertNotIn((b,c),pairs)
+            self.assertNotIn((a,b),terrain.select({11:object()},"Alliance",set(),[path],2))
 
     def test_precompute_both_approaches(self):
         points = "node 11 8000 5000\n42 11 2000 3000\n42 11 3000 3000\n"

@@ -19,3 +19,9 @@ The project license covers ForeverGuide's original work. Third-party data retain
 - The repository includes no commercial leveling guides, client data exports or gameplay recordings.
 
 ForeverGuide is an independent addon. Game names and trademarks belong to their respective owners.
+
+## Routing research and offline tools
+
+The questions behind the return-trip audit were inspired by the Polestar authors’ public [Forge assessment](https://github.com/Polestar-Guides/polestar/blob/709fbc1109aa3d224e16b5b5cb9da224eff385e3/docs/forge/judge.md) and [routing notes](https://github.com/Polestar-Guides/polestar/blob/709fbc1109aa3d224e16b5b5cb9da224eff385e3/docs/forge/routes.md). [ChronoRoute](https://github.com/kreptafire/ChronoRoute) was a research reference for bounded route search. ForeverGuide implements its own analysis, scoring and tests against its own quest and travel interfaces. No upstream planner implementation or guide order is included.
+
+The optional local visit solver imports [Google OR-Tools](https://github.com/google/or-tools/blob/v9.14/LICENSE), available separately under Apache 2.0. The addon and its builder do not require it.

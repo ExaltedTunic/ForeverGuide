@@ -37,7 +37,9 @@ def main():
     parser.add_argument("--terrain-journey", type=Path, action="append", default=[],
                         help="also precompute local alternatives from this strict journey")
     parser.add_argument("--terrain-faction", choices=["Alliance","Horde"], default="Alliance")
-    parser.add_argument("--terrain-zones", default="10,11,33", help="area IDs or all")
+    parser.add_argument("--terrain-zones", default="10,11,33,148,405,16591", help="area IDs or all")
+    parser.add_argument("--terrain-depth", type=int, choices=range(1,9), default=4,
+                        help="number of following stops to measure in both directions")
     parser.add_argument("--terrain-workers", type=int, default=2)
     args = parser.parse_args()
     if args.terrain_journey and not (args.navigation_dir or args.download_navigation):
@@ -89,7 +91,7 @@ def main():
         for path in args.terrain_journey:
             nav_args.extend(["--terrain-journey", path.resolve()])
         run("terrain.py", *nav_args, "--terrain-workers", str(args.terrain_workers),
-            "--terrain-faction", args.terrain_faction, "--terrain-zones", args.terrain_zones)
+            "--terrain-depth", str(args.terrain_depth), "--terrain-faction", args.terrain_faction, "--terrain-zones", args.terrain_zones)
         print("Local navigation addons ready at build/ForeverGuide_Nav.zip")
     with tempfile.TemporaryDirectory(dir=build) as stage:
         pack = Path(stage) / OUTPUT.name

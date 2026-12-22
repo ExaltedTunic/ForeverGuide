@@ -311,5 +311,25 @@ plain(lateDriver.init.lastSnapshot, function(x) x.hearthWasRead = false end,
   "require a confirmed hearth reading on the late departure")
 plain(lateDriver.init.lastSnapshot, function(_,t) t.outingRegionMinSavingsSeconds = 10000 end,
   "require a material advantage for the complete itinerary")
+-- A synthetic uphill walk on the real four-job Teldrassil frontier.
+-- All other walks use ordinary estimates, independent of local map inputs.
+fg = M.load()
+fg.Terrain.Attach(fg.Data,{schema=1,maps={},walks={
+  [141]={Alliance={[5205*10001+5636]={[4516*10001+4264]=22000*1000000}}}
+}})
+local start,driver=setup(5,900,141,52.05,56.36,{932,488,87288,487},
+  {475,490,918,919,928,997,2159,2459,2541,3519,99046,99047,99053},
+  {456,458,459,3117,97979,4495,916,457,97977,917,920,921,96606,96634,2438},{[488]=2})
+local hill = driver:current()
+local hillSnap = driver.init.lastSnapshot
+check(hill.questId==487 and hill.stepKind=="Kill" and hill.circuitQuestId==488
+  and (hill.circuitSaving or 0)>100, "advance held work before the uphill walk")
+check(#driver.init.committedHorizon.nextSteps==0 and not start.held[487].readyToTurnIn,
+  "replan after the field objective")
+check(replan(hillSnap,function(_,t) t.visitBeamSavings=900 end).questId==488,
+  "retain the original order below the threshold")
+check(replan(hillSnap,function(x) x.pinnedStops={488} end).questId==488,
+  "a pin beats the wider search")
+plain(hillSnap,function(x) x.questLogStatus="degraded" end,"a degraded log cannot start a beam trip")
 print("Trip gaps", passed, failed)
 assert(failed == 0)

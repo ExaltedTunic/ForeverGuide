@@ -11,3 +11,7 @@ description: Run reproducible speed, grinding, travel and regression checks for 
 4. Select parameters on training runs only. Reject slower times to target or increased camp kills and seconds. Check travel, quest kills, turn-ins, zone changes, reversals, terrain coverage and compute cost separately. Inspect adverse tradeoffs and the first divergent step. Repeat the winner from a fresh start without tracing.
 5. For a reference comparison use tools/compare_trips.lua locally. Freeze the common quest set across all contenders, reprice on the same travel graph and disclose overlap, excluded work, assumptions and unmatched portions. A matched ordering comparison cannot establish a live race result.
 6. Publish aggregate numbers, test commands and remaining uncertainty. Review git diff --cached and keep private data, solver traces, recordings, licensed tables and reference orders out of the public source tree.
+
+## Automate the comparison
+
+Use `python3 tools/route_trials.py --help` for grid search and holdout syntax. Select the baseline with `--control-root`, keep both source trees unchanged while trials run and use a new output directory. The world hash includes directed walks. Inspect each run’s unrounded clock, visits, camp counts and validation status. If a faster training result loses on a holdout, retain the control and report the failed case. Never optimize on another guide’s private order. Use shared work for final evaluation only.

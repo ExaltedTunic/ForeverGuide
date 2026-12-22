@@ -26,6 +26,11 @@ end
 local function run(fg, profile, target, observations, rate)
   assert(not (rate and observations and observations.campSeconds),
     "coverage and camp runs cannot be combined")
+  local audit, rows
+  if arg[1] == "--audit-journey" then
+    assert(profile == "strict", "audit requires a strict run")
+    audit, rows = dofile("tools/visit_audit.lua"), {}
+  end
   local state = Model.newState(fg, observations)
   if rate then state.coverage = { xpPerHour = rate, gaps = {}, xp = 0, seconds = 0 } end
   local control = arg[1] == "--terrain-control"
@@ -62,6 +67,7 @@ local function run(fg, profile, target, observations, rate)
         ok = Model.canApply(state, step) and route ~= nil and route.reachable
         if ok then state.recoveries[#state.recoveries + 1] = event end
       end
+      if ok and audit then audit.record(state, runtime.init, step, route, rows, Model.canApply) end
       if ok then ok = Model.applyTravel(state, route) end
       if not ok then
         local event = atStall(state, runtime, step, why or "published travel could not execute")
@@ -81,6 +87,7 @@ local function run(fg, profile, target, observations, rate)
   end
   local report = Metrics.summarize(state, profile, target, stall)
   report.terrain = state.terrainMeter
+  if audit and not stall then report.audit = audit.finish(state, rows) end
   return report
 end
 
@@ -98,6 +105,22 @@ local function write(path, report)
 end
 
 local fg = Model.load()
+-- A fresh CLI process owns each trial. Never write the addon's tuning file.
+local trial
+if arg[1] == "--trial" then
+  assert(arg[3]=="strict" and arg[6] and not arg[7], "trial needs strict observations and settings")
+  trial = read(arg[6])
+  arg[6] = nil
+  local ranges = {visitBeamWidth={1,16,true}, visitBeamSavings={1,900},
+    zoneVisitSavings={0,3600}, visitBatchBonusFraction={0,3},
+    liveZoneStayBonusFraction={0,2}, outingFieldMinSavingsSeconds={10,600}}
+  for name,value in pairs(trial) do
+    local range = ranges[name]
+    assert(range and type(value)=="number" and value>=range[1] and value<=range[2]
+      and (not range[3] or value==math.floor(value)), "invalid trial parameter "..name)
+    fg.Tuning[name] = value
+  end
+end
 if arg[1] == "--compare" then
   assert(arg[2] and arg[3] and not arg[4],
     "usage: sim_progression.lua --compare first.json second.json")
@@ -111,6 +134,7 @@ else
     and target and target == math.floor(target) and target >= 2 and target <= 60
     and not arg[index+1], "usage: sim_progression.lua --journey report.json [strict|recover|coverage] [2..60] [XP/hour for coverage only] [observations.json]")
   local report = run(fg, profile, target, arg[index] and read(arg[index]), rate)
+  report.trial = trial
   write(path, report)
   print(string.format("%s journey: level %d, %d turn-ins, %.2f travel s, %d recoveries",
     profile, report.level, report.completedQuests, report.travelSeconds, #report.recoveries))

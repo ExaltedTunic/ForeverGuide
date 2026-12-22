@@ -424,6 +424,9 @@ local Tuning = {
   sameContinentBonusFraction = 0.20,
   -- Solo visit batching. Give a town with two level-appropriate
   -- offers another chance at the hub bid when the log empties.
+  zoneVisitSavings = 300,
+  visitBeamWidth = 8,
+  visitBeamSavings = 45,
   visitBatchMinOffers = 2,
   visitBatchLevelGap = 2,
   visitBatchBonusFraction = 1.0,

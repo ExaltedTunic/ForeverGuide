@@ -118,3 +118,42 @@ local east,westEnd={zoneId=1,x=10,y=10},{zoneId=2,x=20,y=10}
 check(east,westEnd,60+350/7)
 check(westEnd,east,60+110/7)
 print("Nearby starts, stable forecasts and directional transfers passed")
+
+-- Four held jobs on a line. The old lead walks past all three stops
+-- and the common return. Taking the nearest field first saves 160 s.
+local function line(x,y) return math.abs(x-y) end
+local jobs={{90,100},{10,100},{20,100},{30,100}}
+local choice, saved = mesh.BeamFirst(0,jobs,line,8,45)
+assert(choice == 10 and saved == 160)
+assert(not mesh.BeamFirst(0,jobs,line,8,161))
+assert(not mesh.BeamFirst(0,jobs,line,17,0))
+assert(not mesh.BeamFirst(0,{{1},{2},{3},{4},{5},{6},{7}},line,8,1))
+assert(not mesh.BeamFirst(0,jobs,function(x,y) return y==90 and math.huge or line(x,y) end,8,0))
+local oneWay = function(x,y) return x==10 and y==20 and math.huge or line(x,y) end
+local a1=mesh.BeamTrip(0,jobs,oneWay,4,nil,100)
+local a2=mesh.BeamTrip(0,jobs,oneWay,4,nil,100)
+assert(a1 and a1.cost>100 and a1.first==a2.first and a1.cost==a2.cost)
+-- A short trip with a free endpoint would choose the wrong direction.
+local endJob=mesh.BeamTrip(10,{{0},{30},{40},{50}},line,16,nil,0)
+assert(endJob.cost==90 and endJob.first==2)
+print("Larger visits, endpoint pricing and bounded search passed")
+
+local function offer(open,location,earned,live)
+  return {opens=open, closes=open, origin=location,last=location,travel=5, live=live,
+    value=function(level) assert(level==open) return earned,5 end}
+end
+local p={level=20,xp=90,xpMax=100}
+local offers={offer(20,10,10,"now"),offer(21,20,111),offer(22,30,123),offer(23,40,1)}
+local v=mesh.Visit(0,p,offers,100,line,1,4,3,1)
+assert(v and v.first=="now" and v.level==23 and v.depth==3)
+assert(p.level==20 and p.xp==90)
+offers[1]=offer(20,10,9,"now")
+assert(not mesh.Visit(0,p,offers,100,line,1,4,3,1))
+offers[1]=offer(20,10,10,nil)
+assert(not mesh.Visit(0,p,offers,100,line,1,4,3,1))
+offers[1]=offer(20,10,10,"now")
+assert(not mesh.Visit(0,p,offers,100,function(x,y)
+  if x~=0 and y==100 then return math.huge end
+  return line(x,y)
+end,1,4,3,1))
+print("Forecast level gates, exit costs and live first action passed")

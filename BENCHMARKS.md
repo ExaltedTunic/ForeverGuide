@@ -288,3 +288,47 @@ lua tools/sim_progression.lua --journey build/solo-60.json strict 60 build/camps
 ```
 
 With a local reference projection and the chosen evaluation terrain installed, run `lua tools/compare_trips.lua reference.json control-60.json new-60.json`. The tool intersects completed work through 41 and now includes per-destination totals in `byZone`. The public solo runs use only public inputs.
+
+## Offline route analysis
+
+Use the strict solo profile above without camps for the first run. Run from the repository root on a locally built world. Detailed reports contain quest IDs, coordinates and any observations you supply. Keep them local.
+
+```sh
+lua tools/sim_progression.lua --audit-journey build/audit.json strict 41 build/hunter.json
+python3 tools/visit_review.py build/audit.json > build/review.json
+python3 -m pip install -r tools/requirements-solver.txt
+python3 tools/visit_solver.py build/audit.json > build/solutions.json
+```
+
+Only the last command needs OR-Tools. Ordinary journeys skip the audit instrumentation. The two analysis commands use one-based indices into the original action list.
+
+### Earlier pickups and returns
+
+Before each quest action the audit records the trusted log, current level, actual flight unlock count, camp visits and nearby confirmed NPC offers from the live frontier. It looks for an excursion of at least two town sweep radii, or a zone change, followed by a return within one radius. The default radius is 280 yards. Consecutive nearby actions form one return.
+
+- `missedPickups` identifies later accepts which were ready at departure with a slot available throughout the interval after preserving the tight-log reserve. Each opportunity is checked individually.
+- `wastedTripCandidates` requires an entire return of potentially movable actions. It rejects new levels, intervening progress on those quests, newly earned turn-ins, camp visits, new flight unlocks, insufficient joint headroom and non-walking returns. Held objectives can have further dependencies. Review their order and any value in the onward trip.
+- `unusedOffers` lists nearby quests never picked up in the observed run. Skipping a low-value quest can be the fastest choice.
+
+These are investigation leads. Proximity alone cannot establish time saved. The simulator has no independent record of stops for personal errands.
+
+### Offline visit solver
+
+The solver partitions the audited route into nonoverlapping windows of three to ten actions. It fixes the actual origin and final action. It excludes non-ground legs, changing levels, camp or flight unlock boundaries, unsupported quests and pickups unavailable at the start. The Lua adapter computes directed prices with the original character, current level and riding skills. No hearth or learned taxi is assumed for alternate walks.
+
+CP-SAT selects one path through every action, preserves per-quest order and propagates log occupancy with reserved slots. Unavailable arcs are forbidden. Times are integer milliseconds. The default budget is 0.4 seconds per window with one worker. Use `--seconds` to change it. `OPTIMAL` certifies the minimum for that matrix and constraints. `FEASIBLE` is an incumbent with a separate bound. Infeasible or unfinished windows receive no savings credit.
+
+The total potential estimates walking time only. Reordered kills may share credit differently, inventory may change, cooldowns may shift and the live planner may choose different quests. Test the first changed action in the full simulator before claiming an improvement. No solution file is loaded into the addon.
+
+### Trial selection and regression checks
+
+Start from a clean build. For a code comparison, pass a previous checkout with the **same** generated Live files via `--control-root`. Only the build timestamp is ignored when hashing the world. Without a control directory the baseline uses the current defaults. Give each run a fresh output directory.
+
+```sh
+python3 tools/route_trials.py --case 25 build/hunter.json --grid visitBeamWidth=4,8,12 --workers 2 --out build/train
+python3 tools/route_trials.py --control-root ../previous --case 41 build/hunter.json --holdout 60 build/camps.json --workers 2 --out build/regression
+```
+
+For `build/camps.json` use the same character and combat model with `"campSeconds":60` added. Keep any extra observations identical on both sides. Multiple `--grid` flags search their Cartesian product, capped at 64 configurations. Use `visitBeamWidth`, `visitBeamSavings`, `zoneVisitSavings`, `visitBatchBonusFraction`, `liveZoneStayBonusFraction` or `outingFieldMinSavingsSeconds`. The Lua runner validates bounds. A fresh process applies each configuration in memory.
+
+The runner rejects stalls, recovery or coverage runs, slower times to target and increases in camp kills or camp work seconds on any training case. It minimizes the sum of time ratios with deterministic ties. Only the winner is checked against any holdout cases. A failed holdout or an empty feasible set returns a nonzero exit code. Inspect `results.json`, the logs and the raw reports for tradeoffs in travel, transitions, quest fights and computation time. Settings never write themselves into the addon.

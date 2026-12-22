@@ -28,11 +28,19 @@ lua tools/sim_progression.lua --journey build/seed.json strict 60 build/hunter.j
 python3 tools/build.py --download-navigation --terrain-journey build/seed.json
 ```
 
-You can omit the journey flag to build the standard transport and local connections. For an offline build, replace `--download-navigation` with `--navigation-dir PATH` pointing at the unmodified v0.5.1 source checkout. The builder verifies the navigation code, maps, notices and offline decoder before running the worker. Use `--terrain-workers 2` to set the worker count. Use `--terrain-faction Horde` for a Horde price table. The default is Alliance. Pick extra quest areas using `--terrain-zones 10,11,33,148` or `--terrain-zones all`. The three defaults are Duskwood, Wetlands and Stranglethorn. The live arrow supports both factions on covered maps.
+You can omit the journey flag to build the standard transport and local connections. For an offline build, replace `--download-navigation` with `--navigation-dir PATH` pointing at the unmodified v0.5.1 source checkout. The builder verifies the navigation code, maps, notices and offline decoder before running the worker. Use `--terrain-workers 2` to set the worker count. Use `--terrain-faction Horde` for a Horde price table. The default is Alliance. The default quest areas are Duskwood, Wetlands, Stranglethorn, Darkshore, Desolace and Riverglades. Override them with `--terrain-zones 10,11,33` or `--terrain-zones all`. You can repeat `--terrain-journey` with different successful routes. The builder also measures both directions to the next four stops within each visit. Set `--terrain-depth` from 1 to 8 to change that reach. The live arrow supports both factions on covered maps.
 
 Extract **both** `build/ForeverGuide.zip` and `build/ForeverGuide_Nav.zip` into `Interface/AddOns`. Confirm that `ForeverGuide`, `ForeverGuide_Nav`, `ForeverGuide_Nav_EK` and `ForeverGuide_Nav_Kalimdor` are sibling folders. Enable them at character selection and restart the client. The map packs load on demand. A rebuild without navigation clears the old price table.
 
 The planner compares distant offers on a common estimate so patchy map coverage cannot systematically favor unmeasured hubs. It uses directed terrain prices to compare local quest sequences, camp approaches and the walks connecting transport stops. The arrow follows bends in the current walk and can recalculate after a deviation. It keeps the quest target and committed transport itinerary intact. Missing maps, unreachable points and unknown paths keep the normal estimate or direct arrow. The client never moves your character automatically.
+
+### Quest sequencing
+
+On terrain builds, the planner compares complete local quest trips. It uses exact ordering for two or three eligible jobs and bounded beam search for four through six. A protected group can only promote unfinished work already in that group. The planner keeps pins, committed leads and level-up hand-ins ahead of this comparison.
+
+For solo Alliance Hunters with an empty log, the planner can also evaluate up to eight complete local quests before a distant pickup. It checks how much XP the trip could earn over three projected levels. The next instruction must already be possible. The planner rechecks the rest when the log or player state changes.
+
+See [offline route analysis](BENCHMARKS.md#offline-route-analysis) for the trip audit, optional solver and regression runner. These tools have no in-game dependency. Project skills for contributors cover [independent research](.agents/skills/foreverguide-research/SKILL.md), [route changes](.agents/skills/foreverguide-routing/SKILL.md) and [benchmarking](.agents/skills/foreverguide-benchmarks/SKILL.md).
 
 ### Optional solo camps
 

@@ -7,7 +7,7 @@
 
 -- The default run covers fixed checkpoints. Use --journey for single-action
 -- progression through the production snapshot, commit and travel stack.
-if arg and (arg[1] == "--journey" or arg[1] == "--compare" or arg[1] == "--terrain-control") then
+if arg and (arg[1] == "--journey" or arg[1] == "--audit-journey" or arg[1] == "--compare" or arg[1] == "--terrain-control") then
   return dofile("tools/journey_runner.lua")
 end
 

@@ -55,7 +55,7 @@ def emit(path, rects, results, digest):
     path.write_text('\n'.join(lines), encoding='utf8')
 
 
-def select(rects, side, zones, journeys):
+def select(rects, side, zones, journeys, depth=4):
     """Price all same-zone transfers, local alternatives and observed trips."""
     nodes, quests, sites = defaultdict(set), defaultdict(set), defaultdict(set)
     records = subprocess.check_output(["lua", "tools/terrain_points.lua", side],
@@ -82,7 +82,8 @@ def select(rects, side, zones, journeys):
                     pairs.update(((p,q),(q,p)))
     for path in journeys:
         data = json.loads(path.read_text(encoding='utf8'))
-        if data.get("profile") != "strict" or data.get("stall") or data.get("recoveries"):
+        if (data.get("profile") != "strict" or data.get("stall") or data.get("recoveries")
+                or not data.get("targetSeconds") or data.get("coverage")):
             raise ValueError("Use a completed strict ForeverGuide journey")
         trip = [(a['zoneId'], math.floor(a['x']*100+.5), math.floor(a['y']*100+.5))
                 for a in data['actions'] if a.get('x') is not None and a.get('y') is not None
@@ -91,8 +92,8 @@ def select(rects, side, zones, journeys):
             z = p[0]
             if z not in rects:
                 continue
-            # Cover both orders and the next-but-one stop of a local trip.
-            for q in trip[i+1:i+3]:
+            # Cover swaps across intervening pickups, stopping at a border.
+            for q in trip[i+1:i+1+depth]:
                 if q[0] != z:
                     break
                 pairs.update(((p,q),(q,p)))
@@ -169,7 +170,9 @@ def main():
     source.add_argument("--download-navigation", action="store_true")
     parser.add_argument("--terrain-journey", type=Path, action="append", default=[])
     parser.add_argument("--terrain-faction", choices=["Alliance","Horde"], default="Alliance")
-    parser.add_argument("--terrain-zones", default="10,11,33")
+    parser.add_argument("--terrain-zones", default="10,11,33,148,405,16591")
+    parser.add_argument("--terrain-depth", type=int, choices=range(1,9), default=4,
+                        help="number of following stops to measure in both directions")
     parser.add_argument("--terrain-workers", type=int, default=2)
     args = parser.parse_args()
     if not 1 <= args.terrain_workers <= 16:
@@ -188,7 +191,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as stage:
         directory = Path(stage)
         polestar_nav.package(root, directory/"ForeverGuide_Nav.zip")
-        pairs = select(rects, side, zones, args.terrain_journey)
+        pairs = select(rects, side, zones, args.terrain_journey, args.terrain_depth)
         cache = measure(root, side, rects, pairs, args.terrain_workers, directory)
         export(directory/"Terrain.lua", rects, side, pairs, cache)
         (directory/"Terrain.lua").replace(LIVE/"Terrain.lua")
