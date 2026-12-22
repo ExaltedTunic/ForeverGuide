@@ -4558,6 +4558,10 @@ for _, fact in ipairs(ordered) do
     else
       why = "Pinned by you."
     end
+  elseif fact.outingKind == "hearthHub" then
+    why = "Use your Hearthstone to reach several nearby pickups sooner."
+  elseif fact.outingKind == "beforeHearth" then
+    why = "Pick up this delivery before leaving. It pays sooner than the other trip."
   elseif fact.outingKind == "beforeDelivery" then
     why = "Finish the nearby work before leaving for " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "fieldUnlock" then
@@ -14423,6 +14427,167 @@ function schedule.contained(f,allowHearth)
   return true
 end
 
+-- The winning cluster can spread a long portal approach over its whole
+-- preview, even when the first quest is a poor use of that trip. Recheck
+-- that actual departure against a ready hearth and a compact pickup hub.
+-- The first job must win on its own. A small batch of available quest
+-- rewards must also cover the next level without assuming any kill XP.
+function schedule.hearthHub(lead, facts, pos, ctx, capacity, blocked, slots)
+  local s, t = ctx.snapshot, ctx.tuning
+  local bind = s.hearthstoneLocation
+  if not ctx.priceVisits or not ctx.combatBids or #s.questLog ~= 0
+      or ctx.hasClassShortcuts or ctx.carryTrip or ctx.tripSchedule or ctx.portTrip or ctx.localTrip
+      or not s.hearthWasRead or not s.hearthAvailable or s.hearthCooldownSeconds ~= 0
+      or not bind or not bind.zoneId or not bind.x or not bind.y or not pos.x or not pos.y
+      or not s.player.xp or not s.player.xpMax or s.player.xp >= s.player.xpMax
+      or slots <= t.visitBatchMinOffers or lead.travelMethod ~= "portal" or lead.zoneId == pos.zoneId
+      or not schedule.contained(lead) or lead.travel < t.carryMinLegSeconds then return end
+
+  local offers, starts = {}, {}
+  local firstTime = lead.travel + lead.completion + lead.remainingTravel
+  for _, f in pairs(facts) do
+    if f.zoneId ~= pos.zoneId and f.zoneId ~= lead.zoneId and schedule.contained(f,true)
+        and capacity(f) and not blocked(f) and f.quest.level
+        and f.quest.level >= s.player.level - t.visitBatchLevelGap then
+      offers[#offers+1] = f
+      if f.travelMethod == "hearth" and f.travel <= lead.travel * t.carryLocalFraction
+          and lead.travel - f.travel >= t.carryMinLegSeconds
+          and f.xpValue >= lead.xpValue + (lead.bridgeValue or 0)
+          and f.travel + f.completion + f.remainingTravel < firstTime then
+        starts[#starts+1] = f
+      end
+    end
+  end
+  if #starts == 0 then return end
+  table.sort(starts,function(a,b)
+    if a.travel == b.travel then return a.questId < b.questId end
+    return a.travel < b.travel
+  end)
+  -- The approach already spent the stone. Price nearby pickups without it.
+  local leg = carryPrice(ctx, {}, true, ctx.data.terrainWorld)
+  local need = s.player.xpMax - s.player.xp
+  for i = 1, math.min(#starts, t.tripPickupLimit) do
+    local start, rewards = starts[i], {}
+    for _, other in ipairs(offers) do
+      if other ~= start and other.zoneId == start.zoneId and leg(start,other) <= t.carryPickupSeconds then
+        rewards[#rewards+1] = other.xpValue
+      end
+    end
+    table.sort(rewards)
+    local count = math.min(#rewards, slots-1, t.tripPickupLimit-1)
+    local xp = start.xpValue
+    for j = 1, count do xp = xp + rewards[#rewards-j+1] end
+    if count >= t.visitBatchMinOffers and xp >= need then
+      start.finishCamp, start.outingKind = true, "hearthHub"
+      return circuitChoice(start, lead, lead.travel - start.travel)
+    end
+  end
+end
+
+-- A nearby letter can pay as much as the first job after a hearth.
+-- Compare the complete frontier itineraries. Each may use the stone
+-- once, on the approach or after picking up the letter.
+function schedule.beforeHearth(lead, facts, pos, ctx, capacity, blocked)
+  local s, t = ctx.snapshot, ctx.tuning
+  if not ctx.priceVisits or ctx.combatBids or #s.questLog ~= 0
+      or ctx.hasClassShortcuts or ctx.carryTrip or ctx.tripSchedule or ctx.portTrip or ctx.localTrip
+      or not s.hearthWasRead or not s.hearthAvailable or s.hearthCooldownSeconds ~= 0
+      or lead.travelMethod ~= "hearth" or lead.travel < t.carryMinLegSeconds
+      or lead.zoneId == pos.zoneId or not schedule.contained(lead,true) then return end
+  local firstTime = lead.travel + lead.completion + lead.remainingTravel
+  local best, gain
+  for _, f in pairs(facts) do
+    if f.zoneId == pos.zoneId and f.travelMethod == "ground" and f.travel <= t.tacticalDetourSeconds
+        and schedule.offer(f) and f.xpValue >= lead.xpValue and capacity(f) and not blocked(f) then
+      local reward = simpleMessage(f,2)
+      if reward and reward.zoneId ~= pos.zoneId and reward.zoneId ~= lead.zoneId then
+        local travel = f.travel + f.remainingTravel
+        local saved = firstTime - (travel + f.completion)
+        if travel < lead.travel and saved >= t.outingRegionMinSavingsSeconds
+            and (not best or saved > gain or saved == gain and f.questId < best.questId) then
+          best, gain = f, saved
+        end
+      end
+    end
+  end
+  if best then
+    best.finishCamp, best.outingKind = true, "beforeHearth"
+    return circuitChoice(best, lead, gain)
+  end
+end
+
+-- Check field objects on the way out and back. Leave NPC pickups to
+-- the hub scheduler, which can value other work at the same camp.
+-- Recheck the log after each action. A proposed pickup earns no XP.
+function schedule.sharedReturn(lead, facts, pos, ctx, capacity, blocked, credit)
+  local s, t = ctx.snapshot, ctx.tuning
+  if not ctx.priceVisits or not ctx.combatBids or ctx.hasClassShortcuts or ctx.tripSchedule
+      or ctx.carryTrip or not s.hearthWasRead or not pos.x or not pos.y
+      or not carryJob(lead) or not lead.logEntry or lead.zoneId ~= pos.zoneId
+      or lead.travelMethod ~= "ground" or lead.quest.is_group or lead.quest.class_ids
+      or lead.dropReserve or blocked(lead) or earnsLevel(lead,s.player) then return end
+  local log, pickup = s.questLog, t.carryPickupSeconds
+  local ready = lead.kind == "TurnIn" and lead.logEntry.readyToTurnIn
+  local message = lead.kind == "Interact" and simpleMessage(lead,1,true)
+  local collection = lead.kind == "Collect" and #lead.remainingPoints == 1
+    and lead.remainingPoints[1].zoneId == pos.zoneId
+  if not (ready or collection or message) or lead.travel < (message and pickup or 2*pickup)
+      or (#log ~= 1 and not (ready and #log == 2)) then return end
+
+  local leg, direct = carryPrice(ctx, {}, true, ctx.data.terrainWorld)
+  local best, gain
+  local function compare(f, split, joined)
+    if split == math.huge or joined == math.huge then return end
+    local saved = split - joined
+    if saved < t.outingFieldMinSavingsSeconds + (ready and credit(lead) or 0) then return end
+    if not best or saved > gain or saved == gain and f.questId < best.questId then
+      best, gain = f, saved
+    end
+  end
+  if #log == 2 then
+    -- The second collection pays out here. Its field-to-reward leg
+    -- is common to both orders, but still has to be traversable.
+    local f = facts[log[1].questId == lead.questId and log[2].questId or log[1].questId]
+    if carryJob(f) and f.logEntry and f.kind == "Collect" and f.quest.giver_kind == "object"
+        and not f.dropReserve
+        and not f.quest.is_group and not f.quest.class_ids and not blocked(f)
+        and f.zoneId == pos.zoneId and f.travelMethod == "ground" and f.travel < lead.travel
+        and #f.remainingPoints == 1 then
+      local reward = f.remainingPoints[1]
+      if reward.zoneId == pos.zoneId and leg(reward,pos) <= t.tacticalDetourSeconds
+          and leg(f,reward) < math.huge then
+        compare(f, direct(pos,lead) + direct(lead,f), leg(pos,f) + leg(reward,lead))
+      end
+    end
+  else
+    for _, f in pairs(facts) do
+      if f.zoneId == pos.zoneId and f.travelMethod == "ground" and f.quest.giver_kind == "object"
+          and schedule.contained(f)
+          and #f.remainingPoints == 2 and capacity(f) and not blocked(f) then
+        local field, reward = f.remainingPoints[1], f.remainingPoints[2]
+        if collection and f.travel <= lead.travel and #(f.quest.objectives or {}) == 1
+            and f.quest.objectives[1].kind == "collect"
+            and leg(reward,lead) <= t.tacticalDetourSeconds
+            and leg(f,field) < math.huge and leg(field,reward) < math.huge then
+          -- The new job ends beside the original objective. Its internal
+          -- legs are identical whichever job goes first.
+          local finish = lead.remainingPoints[1]
+          compare(f, direct(pos,lead) + direct(lead,finish) + direct(finish,f),
+            leg(pos,f) + leg(reward,lead) + leg(lead,finish))
+        elseif not collection and f.travel <= pickup and simpleMessage(f,2,true)
+            and (message and samePoint(reward,lead) or ready and leg(reward,lead) <= pickup) then
+          compare(f, direct(pos,lead) + direct(lead,f) + direct(f,reward),
+            leg(pos,f) + leg(f,reward) + leg(reward,lead))
+        end
+      end
+    end
+  end
+  if best then
+    best.finishCamp, best.outingKind = true, "fieldCircuit"
+    return circuitChoice(best, lead, gain)
+  end
+end
+
 -- A message can outrank field work solely because the latter is
 -- orange. Before leaving, compare the two active jobs including the
 -- remaining objective and reward. A scheduled pickup is never used
@@ -19762,9 +19927,16 @@ while #ordered < maxSteps and #candidates > 0 do
       first = schedule.fieldSweep(facts[bestId], facts, pos, ctx, logCapacityAllows,
         exclusiveBlocked, curFreeLocal, turnInStalenessCredit, first) or first
     end
+    if not first and ctx.priceVisits then
+      first = schedule.sharedReturn(facts[bestId], facts, pos, ctx, logCapacityAllows,
+        exclusiveBlocked, turnInStalenessCredit)
+    end
     if not first and ctx.batchVisits and not turnInBlockProtected then
-      first = schedule.terrainTrip(facts[bestId], facts, pos, ctx, logCapacityAllows,
-        exclusiveBlocked, candidateSet, turnInStalenessCredit)
+      first = schedule.hearthHub(facts[bestId], facts, pos, ctx, logCapacityAllows,
+        exclusiveBlocked, curFreeLocal)
+        or schedule.beforeHearth(facts[bestId], facts, pos, ctx, logCapacityAllows, exclusiveBlocked)
+        or schedule.terrainTrip(facts[bestId], facts, pos, ctx, logCapacityAllows,
+          exclusiveBlocked, candidateSet, turnInStalenessCredit)
     end
     if first and not exclusiveBlocked(first) then
       bestId = first.questId

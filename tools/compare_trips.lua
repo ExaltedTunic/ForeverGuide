@@ -46,22 +46,41 @@ local result = {quests=count, data=fg.Data.manifest.data_version,
 for i,report in ipairs(reports) do
   local state = M.newState(work,options)
   local from = state.home
-  local row = {within=0,cross=0,changes=0,actions=0}
+  local row = {within=0,cross=0,changes=0,actions=0,byZone={}}
+  local zones = {}
   for _,a in ipairs(report.actions) do
     if common[a.questId] then
       local time, _, fx, risk = fg.TravelRouter.PriceLeg(from,a,snap,fg.Data,fg.Tuning)
       assert(time and not fx,"unpriced leg or unmodeled shortcut")
       local slot = from.zoneId == a.zoneId and "within" or "cross"
-      row[slot] = row[slot] + time - (risk or 0)
-      if slot == "cross" then row.changes=row.changes+1 end
-      row.actions = row.actions+1
+      -- A crossing belongs to its destination once, including the first
+      -- leg from home. Keep only aggregates, never the reference steps.
+      local zone = zones[a.zoneId]
+      if not zone then
+        zone = {zoneId=a.zoneId, name=fg.Data.zones.area_names[a.zoneId],
+                within=0,cross=0,changes=0,actions=0,work=0}
+        zones[a.zoneId] = zone
+        row.byZone[#row.byZone+1] = zone
+      end
+      local elapsed = time - (risk or 0)
+      row[slot], zone[slot] = row[slot]+elapsed, zone[slot]+elapsed
+      if slot == "cross" then
+        row.changes, zone.changes = row.changes+1, zone.changes+1
+      end
+      row.actions, zone.actions = row.actions+1, zone.actions+1
+      local before = state.now
       apply(state,a)
+      zone.work = zone.work + (state.now-before)
       from = a
     end
   end
   assert(state.completedCount==count and #state.log==0, "incomplete work")
   row.work = state.now
   row.total = row.work + row.within + row.cross
+  table.sort(row.byZone,function(a,b) return a.zoneId < b.zoneId end)
+  for _,zone in ipairs(row.byZone) do
+    zone.total = zone.within + zone.cross + zone.work
+  end
   result.orders[i] = row
 end
 print(json.encode(result,{indent=true}))

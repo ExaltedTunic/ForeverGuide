@@ -186,3 +186,105 @@ A separate public replay with camps disabled reached 41 in 57:17:53, down from 5
 ### RestedXP comparison
 
 The evaluation through 41 kept 295 quests and 948 matching actions on the same evaluation-only terrain table as 0.4.0. Both ForeverGuide orders took **29:47:40** with 52 quest-zone changes. RestedXP took **23:03:15** with 37. The measured gap remains **29.24%**. The comparison excludes unmatched actions and the level 58 trip. No live or full 1–60 RestedXP time was available.
+
+## ForeverGuide 0.4.2 sequencing results
+
+The simulated solo Night Elf Hunter reached 41 **2h 07m 48s sooner on extended inputs** and **3m 14s sooner on public inputs**. The extended build uses supplemental quest, reward and flight data. Both replays to 41 ran without camps. The new route used five fewer quest fights on extended inputs and the same number on public inputs. The RestedXP order still leads the shared-quest test by 4h 17m 04s.
+
+### Where the original gap came from
+
+Replaying 0.4.1 on its original 295 complete shared quests and 948 actions reproduced 29:47:40 against 23:03:15, a 29.24% gap. On the unrounded clocks, 6:44:24 separated the orders. Of that, 3:42:14 came from travel inside zones, 2:47:31 from crossing zones and 0:14:40 from quest work. Travel accounted for 96.4% of the difference. Work can differ because the set of active objectives determines which fights count for multiple quests.
+
+Each crossing is charged once to the destination. The three largest excesses were Stranglethorn Vale (58m 59s), Duskwood (57m 12s) and Wetlands (40m 24s). A zone can inherit an expensive approach from a poor decision several stops earlier. The shared-order comparison removes unmatched actions, which can create direct legs the player never actually travels.
+
+### What changed in the live planner
+
+* At level 12 in Darkshore, the extended run picked up Buzzbox 323 on the way to The Cliffspring River, finished the collection near its reward and took the nearby turtle delivery back to Auberdine. The public run instead combined two beached-creature deliveries to the same recipient. The comparison checks directed travel and the age of a waiting reward. NPC pickups stay with the regular hub scheduler.
+* At level 17 in Redridge the extended character had an empty log and needed 5,046 XP. The selected Loch Modan cluster spread a long approach over several offers. Its first pickup was Thelsamar Blood Sausages. The planner now compares that departure with a ready Hearthstone and nearby pickups. The character reached the giver of Fruit of the Sea about 14 minutes sooner than the original first stop. It also offered more quest XP. Reaching Darkshore earlier changed which zones were worthwhile for several levels. The public character needed 6,949 XP and kept the original departure. Nearby rewards alone must cover the next level within the pickup limit.
+* At level 57 in Hyjal, the extended run picked up Belle’s Ring before using the Hearthstone. The planner compares complete itineraries to the first reward, each with one available cast. The delivery to Elwynn paid as much as the competing Silithus quest and led onward to the Plaguelands. The extended run visited Silithus later.
+
+These decisions use live quest, capacity, travel and hearth facts. They issue one action before replanning. They apply to solo Hunter planning with priced visits. No route IDs, rewards, flight prices, terrain files, camp settings or duo rules changed.
+
+### Same quests through 41
+
+| Order | Within zones | Between zones | Quest work | Total | Behind reference | Quest-zone changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RestedXP | 9:06:04 | 3:19:47 | 9:54:43 | 22:20:34 | — | 37 |
+| ForeverGuide 0.4.1 | 12:42:12 | 6:08:07 | 10:01:03 | 28:51:22 | 29.15% | 51 |
+| ForeverGuide 0.4.2 | 12:06:21 | 4:30:14 | 10:01:03 | 26:37:38 | 19.18% | 42 |
+
+Changing the route changed the overlap. All three orders above use the **same 287 quests and 921 actions** with identical objective indices and coordinates. The control gap on this set was 29.15%. The new gap is **19.18%**. The order recovered 34.2% of the gap, saving 2h 13m 45s, including 1h 37m 54s between zones and 35m 51s inside zones. Compare these two ForeverGuide rows directly. Subtracting times across different sets of quests would overstate the gain.
+
+Prices use the frozen evaluation table `4684a75631d34c03`, level 40, all compatible flights, no hearth and no risk surcharge. The order reflects decisions made with live simulated access during leveling. The timing test then uses equal access to isolate sequencing. This is a modeled comparison through 41. There is no matched live race or RestedXP time to 60.
+
+### Destination breakdown
+
+A negative gap means ForeverGuide was faster in that zone. Negative savings mean it got slower. All durations are rounded independently from seconds.
+
+| Destination | Original gap on 295 | Old gap on shared set | New gap on shared set | Time saved on shared set |
+| --- | ---: | ---: | ---: | ---: |
+| Stranglethorn Vale | 0:58:59 | 0:58:59 | 0:51:08 | 0:07:51 |
+| Duskwood | 0:57:12 | 1:03:31 | 0:18:52 | 0:44:39 |
+| Wetlands | 0:40:24 | 0:40:24 | 0:45:30 | −0:05:05 |
+| Riverglades | 0:36:39 | 0:36:39 | 0:36:58 | −0:00:20 |
+| Redridge Mountains | 0:34:28 | 0:21:39 | 0:04:18 | 0:17:21 |
+| Hillsbrad Foothills | 0:33:30 | 0:33:30 | 0:07:37 | 0:25:53 |
+| Darkshore | 0:32:22 | 0:32:22 | 0:24:34 | 0:07:48 |
+| Desolace | 0:20:30 | 0:20:30 | 0:32:14 | −0:11:44 |
+| Teldrassil | 0:20:23 | 0:20:23 | 0:20:23 | 0:00:00 |
+| Dustwallow Marsh | 0:19:07 | 0:19:07 | 0:06:06 | 0:13:01 |
+| Arathi Highlands | 0:18:44 | 0:18:44 | 0:11:30 | 0:07:14 |
+| Loch Modan | 0:12:14 | 0:05:08 | −0:05:25 | 0:10:33 |
+| Thousand Needles | 0:10:14 | 0:10:14 | 0:00:41 | 0:09:32 |
+| Stormwind City | 0:05:48 | 0:05:48 | 0:01:28 | 0:04:20 |
+| Ironforge | 0:02:55 | 0:02:55 | 0:04:13 | −0:01:18 |
+| Swamp of Sorrows | 0:02:08 | 0:02:08 | −0:01:52 | 0:04:00 |
+| Alterac Mountains | 0:02:01 | 0:02:01 | 0:02:01 | 0:00:00 |
+| Westfall | −0:01:21 | −0:01:21 | −0:01:21 | 0:00:00 |
+| Darnassus | −0:01:53 | −0:01:53 | −0:01:53 | 0:00:00 |
+
+The largest savings came from Duskwood, Hillsbrad and Redridge. Stranglethorn still cost 51m 08s more than the reference. Wetlands and Desolace got slower by 5m 05s and 11m 44s, respectively.
+
+### Terrain sensitivity check
+
+| Order | Within zones | Between zones | Quest work | Total | Behind reference | Quest-zone changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| RestedXP | 9:06:11 | 3:19:45 | 9:54:43 | 22:20:40 | — | 37 |
+| ForeverGuide 0.4.1 | 12:42:09 | 6:07:49 | 10:01:03 | 28:51:02 | 29.12% | 51 |
+| ForeverGuide 0.4.2 | 11:58:37 | 4:29:43 | 10:01:03 | 26:29:23 | 18.55% | 42 |
+
+A second evaluation requested directed walks for all three orders, including the walks to and from transport nodes. Table `22027182b4efd725` measured 1,693 of 1,896 requested walks. Missing legs retained the ordinary estimates. This test uses the same quests as the frozen comparison. Evaluation tables and reference actions stay outside the distributed addon and repository.
+
+### Full solo route to 41
+
+| Inputs and version | Total | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.1 | 55:40:27 | 36:05:34 | 93 | 178 | 24 | 535 | 2,596 | 0 | 1,282 / 1,462 |
+| Extended 0.4.2 | 53:32:39 | 34:03:32 | 83 | 140 | 22 | 537 | 2,591 | 0 | 1,035 / 1,422 |
+| Public 0.4.1 | 57:17:53 | 37:51:30 | 99 | 168 | 28 | 549 | 2,559 | 0 | 1,229 / 1,496 |
+| Public 0.4.2 | 57:14:39 | 37:48:16 | 99 | 168 | 28 | 549 | 2,559 | 0 | 1,227 / 1,495 |
+
+### Full solo route to 60
+
+| Inputs and version | Total | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.1 | 151:29:10 | 78:35:06 | 236 | 546 | 53 | 958 | 4,246 | 2,357 | 2,251 / 2,767 |
+| Extended 0.4.2 | 150:45:53 | 80:06:35 | 237 | 557 | 58 | 982 | 4,270 | 2,205 | 1,992 / 2,790 |
+| Public 0.4.1 | 155:46:08 | 82:23:47 | 241 | 556 | 66 | 965 | 4,192 | 2,398 | 2,213 / 2,808 |
+| Public 0.4.2 | 155:42:54 | 82:20:33 | 241 | 556 | 66 | 965 | 4,192 | 2,398 | 2,211 / 2,807 |
+
+Through 41 the extended route saved 2h 02m 02s of travel and 5m 46s of quest work. Mean log size rose from 2.17 to 2.40. The full 1–60 gain was 43m 17s on extended inputs and 3m 14s on public inputs. The extended route used 152 fewer camp kills and 24 more quest fights. It spent 1h 31m 29s more traveling and added one quest-zone change. The largest temporary delay was 31m 58s at level 26. The route pulled ahead again by 29. The public camp count was unchanged. The small public gain is within the uncertainty of the model.
+
+Quest-zone changes count consecutive visits in different zones. All transitions also include intermediate travel zones. A → B → A counts an immediate return. Priced walks show terrain hits over requests. Coverage fell on the extended route. Missing paths, drop variation, other players and execution can change the result.
+
+### Reproduction
+
+Use control commit `11eb9fa` and the same 0.4.0 terrain files in both builds. Use `5815248b1e7af19d` for extended inputs or `88b51b6c1c32baa9` for public inputs. Save `{"character":"NightElfHunter","combat":"classic"}` as `build/solo.json`. The full run uses the same file with `"campSeconds":60` added in `build/camps.json`. Both use 1× XP, no rested bonus and no riding.
+
+```sh
+lua tools/test_trip_gaps.lua
+lua tools/sim_progression.lua --journey build/solo-41.json strict 41 build/solo.json
+lua tools/sim_progression.lua --journey build/solo-60.json strict 60 build/camps.json
+```
+
+With a local reference projection and the chosen evaluation terrain installed, run `lua tools/compare_trips.lua reference.json control-60.json new-60.json`. The tool intersects completed work through 41 and now includes per-destination totals in `byZone`. The public solo runs use only public inputs.

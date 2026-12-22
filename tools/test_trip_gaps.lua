@@ -260,5 +260,56 @@ local function boardPick(limit)
 end
 check(boardPick().questId == 1252, "finish the local message before the overseas return trip")
 check(boardPick(10000).questId == 1258, "keep the ordinary priority below the departure threshold")
+
+-- Preserve the competing Loch Modan bid in this reduced frontier. The
+-- full journey has more eligible offers and uses the shipped multiplier.
+local red, redDriver = setup(17,13554,44,21.39,45.35,{},
+  {418,257,297,298,385,436,86758,1138,4740,947,2139,433,353,399,5713},
+  {985,2138,4762,129,40,60,62,65,85,90,94,106,118,120,123,136,161,179,182})
+red.flightPaths = {[3841]=true,[523]=true,[931]=true,[2409]=true}
+redDriver:current()
+local function depart(change)
+  return replan(redDriver.init.lastSnapshot, function(x,t)
+    t.sameContinentBonusFraction = 0.4
+    if change then change(x,t) end
+  end)
+end
+local hub = depart()
+check(hub.questId == 1138 and hub.travelMethod == "hearth" and hub.circuitQuestId == 418
+  and hub.circuitSaving >= 600, "reach the compact Darkshore hub before the long portal trip")
+check(depart(function(x) x.player.xp = 11651 end).questId == 418,
+  "require enough quest rewards for the next level")
+check(depart(function(_,t) t.tripPickupLimit = 3 end).questId == 418,
+  "respect the bound on the number of rewards")
+check(depart(function(x) x.hearthAvailable, x.hearthCooldownSeconds = false, 30 end).travelMethod ~= "hearth",
+  "never spend a cooling stone")
+check(depart(function(x) x.pinnedStops = {418} end).questId == 418, "keep the pinned portal trip")
+
+local beach = {1002,4725,4727,4728,4722,5713,1176,1104,120,132,385,257,298,86758,353,399}
+a, snaps = play(1,12,2097,148,50.84,25.63,{-4762,1002},beach,{1001,4681,4761})
+check(a[1].questId == 1002 and a[1].circuitQuestId == 4762, "collect near the waiting Buzzbox")
+plain(snaps[1], function(x) x.player.xp = x.player.xpMax-1 end, "keep an immediate level")
+a, snaps = play(1,12,5660,148,51.29,24.57,{-4762},beach,{1001,1002,4681,4761})
+check(a[1].questId == 4727 and a[1].circuitQuestId == 4762, "take the turtle delivery back to town")
+plain(snaps[1], function(x) x.questLog[1].readySince = x.timeSeconds-2400 end,
+  "charge the full credit for an overdue reward")
+a, snaps = play(1,12,10423,148,37.09,62.18,{4722},beach,{1001,1002,4681,4761,4762,4727})
+check(a[1].questId == 4728 and a[1].circuitQuestId == 4722, "combine deliveries to the same recipient")
+a = play(1,22,17795,11,44.31,24.7,{-470},
+  {469,295,299,288,276,294,86614,436,269,98190,98189},{306,463})
+check(a[1].questId == 470 and a[1].stepKind == "TurnIn",
+  "leave Daily Delivery at the Wetlands quest hub for the regular pickup pass")
+
+local late, lateDriver = setup(57,50000,616,16,52,{},
+  {96077,8284,8282,8318,8304,8306,8464,8465,6024,211,5242,5903,5527,969,621,5281,
+   92101,2743,4283,8279,8285,8323,8287,96676},{8278,94832,96550,96529,5165})
+for _,node in pairs(fg.Data.travel.nodes) do M.learnFlight(late.flightPaths,node,"Alliance") end
+local letter = lateDriver:current()
+check(letter.questId == 96077 and letter.circuitQuestId == 8284 and letter.travelMethod == "ground",
+  "pick up the nearby letter before choosing the hearth destination")
+plain(lateDriver.init.lastSnapshot, function(x) x.hearthWasRead = false end,
+  "require a confirmed hearth reading on the late departure")
+plain(lateDriver.init.lastSnapshot, function(_,t) t.outingRegionMinSavingsSeconds = 10000 end,
+  "require a material advantage for the complete itinerary")
 print("Trip gaps", passed, failed)
 assert(failed == 0)
