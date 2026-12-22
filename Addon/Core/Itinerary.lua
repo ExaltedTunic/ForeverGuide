@@ -62,20 +62,40 @@ end
 
 -- On an existing character or after a rebuild, rejoin only where held
 -- work in this zone corroborates the current level. No whole-route scan.
-local function rejoin(plan, p, ctx)
+local function rejoin(plan, p, ctx, lifecycle, complete)
   local start = plan.levels and plan.levels[p.level]
   if not start then return end
-  for i=start, math.min(start+WINDOW-1, #plan.rows) do
+  local first
+  local function match(i)
     local row = plan.rows[i]
-    if row[3] ~= p.level then break end
     local id, k = row[1], row[2]
-    local q = ctx.quests[id]
-    if q and ctx.logMap[id] and ctx.localEligibleSet[id] and k ~= 0 then
-      local o = q.objectives[k]
-      local zone = k == 9 and q.turnin_zone_id or (o and o.zone_id)
-      if (zone or q.zone_id) == p.zoneId then return i end
+    local q, entry = ctx.quests[id], ctx.logMap[id]
+    if row[3] ~= p.level or not q or not entry or not ctx.localEligibleSet[id]
+        or ctx.completedSet[id] or (ctx.snapshot.skippedStops or {})[id] or k == 0 then return end
+    local o, phase = q.objectives[k], lifecycle(q, entry)
+    local zone
+    if k == 9 and phase == "ready" then
+      zone = q.turnin_zone_id or q.zone_id
+    elseif o and phase == "mid" and not complete(entry, o, k)
+        and (not o.source_quest_id or ctx.completedSet[o.source_quest_id]) then
+      zone = o.zone_id or q.zone_id
     end
+    if zone == p.zoneId and (not first or i < first) then first = i end
   end
+  if plan.work then
+    -- Inspect only the objective and turn-in rows for held quests. A
+    -- character can be well past the first window on joining at level 48.
+    for id in pairs(ctx.logMap) do
+      local indices = plan.work[id]
+      if indices then
+        for _, i in ipairs(indices) do match(i) end
+      end
+    end
+  else
+    -- Older local builds have only a level index.
+    for i=start, math.min(start+WINDOW-1, #plan.rows) do match(i) end
+  end
+  return first
 end
 
 function Itinerary.Select(ctx, tuning, lifecycle, complete, kindFor)
@@ -92,9 +112,9 @@ function Itinerary.Select(ctx, tuning, lifecycle, complete, kindFor)
   if saved.key == plan.key then
     first = saved.index
     if type(first) ~= "number" or first % 1 ~= 0 or first < 1 or first > #rows then return end
-    if rows[first][3] < p.level-1 then first = rejoin(plan, p, ctx) end
+    if rows[first][3] < p.level-1 then first = rejoin(plan, p, ctx, lifecycle, complete) end
   elseif p.level ~= 1 or p.zoneId ~= plan.startZone then
-    first = rejoin(plan, p, ctx)
+    first = rejoin(plan, p, ctx, lifecycle, complete)
   end
   if not first then return end
 

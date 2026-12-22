@@ -667,3 +667,55 @@ On frozen shared work, the release still costs 2h 24m 06s more than RestedXP and
 Use the [solo build instructions](README.md#build-a-solo-itinerary). The extended and public walking tables are `389fb0b45fc8e6ae` and `d416850fbd81891f`. For the comparison, run `tools/compare_trips.lua` on locally held reference, control and candidate reports in a matching world. The frozen and wider evaluation tables are `4684a75631d34c03` and `df959578520cedcd`. Only aggregates are published.
 
 The router retains three graph signatures. On the unchanged extended control through 41, the matched post-collection Lua heap fell from 224.1 to 72.6 MiB with identical journey output. Peak memory in the game remains unmeasured. With Hunter advice loaded, the Night Elf Druid and Orc Hunter fallback reports matched 0.4.6 exactly through 15. A separate Druid search through 15 passed the build checks and improved 7:49:54 to 6:09:04 on 99 turn-ins. No duo time was inferred from these runs.
+
+## 0.6.0 quest-only campaign
+
+The new solo Night Elf Hunter route finished at **112:35:55** in the extended simulation. The previous quest-only route stalled at 48. With its optional camps enabled at 60 seconds per fight, the previous route finished at 137:58:11. The new run saved **25:22:16 (18.39%)** against that completed run. No matched 1–60 RestedXP run or live client time is available.
+
+### Why 48 changed
+
+The 0.5.0 order ended at 41. Its quest-only continuation reached 48 with 42,355 of 135,100 XP, 885 turn-ins and no selectable next step. Waiting to change the route there left too little available XP. The new search changes which quests the player takes much earlier. It builds a pool using the solo frontier, projected kill and drop XP, and declining rewards. It keeps the normal level gates. The pool builder cannot introduce a new quest estimated above 60 fights. The largest new objective on this run required 50 modeled fights.
+
+The optimizer moves individual actions and whole visits, then prices inn changes with downstream hearth cooldowns. It defers a low-XP pickup when the live frontier requires another prerequisite for bridge credit. The release replay used all 4,343 quest actions and 20 binds in order, with zero repairs, camp fights, recoveries or injected XP. The run reached 48 after 908 rewards and 49 after 932. That level took 2:55:44.
+
+A separate restart check removed the saved cursor 24 steps into levels 48 and 59. With 10 and 16 held quests respectively, the live selector resumed in the current zone on quests 1120 and 5281. It needs a matching held action to join mid-run. This does not establish that a character already out of quests can recover at 48.
+
+### Full solo replay
+
+All clocks use hours, minutes and seconds. Changes count consecutive quest zones. Transitions include intermediate travel zones. Quest fights include modeled kills for drops.
+
+| Build | Level 41 | Level 60 | Travel | Changes | Transitions | Rewards | Quest fights | Camp fights |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.5.0 | 44:43:53 | 137:58:11 | 67:27:34 | 242 | 537 | 958 | 4,469 | 2,140 |
+| Extended 0.6.0 | 56:30:25 | 112:35:55 | 70:48:58 | 338 | 611 | 1,337 | 5,134 | 0 |
+| Public inputs 0.5.0 | 45:34:48 | 139:34:30 | 70:02:15 | 236 | 552 | 941 | 4,235 | 2,174 |
+| Public inputs 0.6.0 | 57:04:29 | 115:59:13 | 74:21:43 | 364 | 675 | 1,356 | 5,069 | 0 |
+
+The extended campaign took 11:46:32 longer to reach 41. It overtook the completed control by 50. It carried 13.18 quests on average, up from 4.89, with the same peak of 17. It took 665 more quest fights and 1,475 fewer fights overall. The old run spent 35:40:00 at camps. Savings depend on that rate. Holding every other cost fixed, the old clock would tie at roughly 17.3 seconds per camp fight. Replanning with a different rate could also change the order.
+
+Travel increased by 3:21:24. Measured walking connections covered 1,802 of 3,256 attempted lookups, down from 2,054 of 2,658. Risk penalties, excluded from elapsed time, increased from 2,040 to 11,880 seconds. Actual deaths, availability of quest givers and respawns are unmeasured. The last reward cleared 60 by just 72 modeled XP. Lower actual XP, skipped quests or a different class can change the result.
+
+The public-input campaign saved 23:35:18 (16.90%) over its paid control. The first quest pool fell 4,898 XP short at 59. Starting the search at level 10 with batches of four and a seven-level lookback yielded a complete pool. The replay executed all 4,398 actions with 20 binds, zero repairs and 66 XP to spare.
+
+### Shared work through 41
+
+The reference is used only after search. The same comparison program reprices complete shared quests at level 40, with compatible flights known, no hearth and no risk premium. Removing unshared actions changes which locations are adjacent. These clocks measure sequencing on the specified intersection. They cannot establish a 1–60 lead.
+
+| Evaluation | Quests | Actions | RestedXP | 0.5.0 | 0.6.0 short | 0.6.0 campaign |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen, all orders | 262 | 844 | 22:39:15 | 25:09:31 (+11.06%) | 24:11:30 (+6.79%) | 28:15:22 (+24.73%) |
+| Wider, all orders | 262 | 844 | 22:42:31 | 25:07:25 (+10.63%) | 24:12:57 (+6.64%) | 28:15:35 (+24.44%) |
+| Frozen, short routes | 305 | 980 | 24:25:44 | 26:49:50 (+9.83%) | 25:55:01 (+6.09%) | — |
+| Wider, short routes | 305 | 980 | 24:27:50 | 26:50:32 (+9.72%) | 25:59:41 (+6.26%) | — |
+
+On the 262-quest comparison the campaign made 74 changes versus 42 for RestedXP and 55 for the old order. The early sequencing regression persists on both terrain tables. The separate short route reached 41 in 43:19:53 with 533 rewards, 80 changes and the same 2,623 quest fights. It finished the legacy camp-enabled continuation in 136:34:11 with 2,140 camp fights. Its 6.09% gap applies only to the short route on the earlier 305-quest sample.
+
+On the public inputs, the separate 260-quest, 836-action comparison gave RestedXP 22:17:01, the previous public order 26:06:47 (+17.19%) and the new campaign 28:37:05 (+28.43%). This comparison used the public terrain table and the three respective orders.
+
+### Reproduction
+
+Use the [solo build instructions](README.md#build-a-solo-itinerary) with a matching terrain build. The release benchmarks use NightElfHunter, classic combat, no partner and no profession or XP overrides. The level 60 control is the corresponding strict 0.5.0 report with a 60-second camp price. The new run omits the camp setting altogether. The simulator uses the actual addon publication path. The search estimate and the initial quest selection clock are excluded.
+
+To search with the same opening, use `python3 tools/itinerary.py --target 60 --baseline prior60.json`. Add `--order validated.order` to check the saved order directly. The initial search ran 37,000 iterations with seed 9, then a visit pass, a 31,500-iteration pass with seed 21 and two passes of 26,000 and 33,000 iterations with seeds 3 and 39. The last two add 170 seconds per quest-zone change and half the time to 41 to the search score. These terms do not enter the reported clocks. A new local baseline can yield a different pool and finish.
+
+The extended and public walking tables were `389fb0b45fc8e6ae` and `d416850fbd81891f`. For the short result we refined the 0.5.0 extended release order without binds for 24,000 iterations with seed 21 and searched binds again. Revalidate with `--target 41 --order PATH`. Run `tools/compare_trips.lua` with locally held reference, control, short and campaign reports in that order. The frozen and wider comparison tables were `4684a75631d34c03` and `df959578520cedcd`. Only aggregate comparison results are published.

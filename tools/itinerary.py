@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build optional solo trip advice from a local, unassisted strict journey."""
+"""Search solo quest trips and validate them with the live planner before installation."""
 
 import argparse
 from collections import Counter
@@ -46,7 +46,7 @@ def simulate(root, logs, character, level, name, campaign=False):
     config = root / "profile.json"
     config.write_text(json.dumps(profile))
     report = logs / (name + ".json")
-    run(root, LUA, "tools/sim_progression.lua", "--journey" if campaign else "--audit-journey",
+    run(root, LUA, "tools/sim_progression.lua", "--journey" if level == 60 else "--audit-journey",
         report, "strict", str(level), config)
     return json.loads(report.read_bytes())
 
@@ -75,6 +75,10 @@ def validate(base, trial, order):
         return
     if trial.get("camps") or trial["combat"]["fights"] > base["combat"]["fights"]:
         raise ValueError("extra combat")
+    validate_order(base, trial, order)
+
+
+def validate_order(base, trial, order):
     expected = [row for row in order if row[0]]
     if Counter(expected) != Counter(map(action_key, base["actions"])):
         raise ValueError("different quest work")
@@ -95,39 +99,129 @@ def validate_continuation(base, prefix, full):
         raise ValueError("campaign departed from the validated prefix")
 
 
-def search(root, logs, args, base):
+def validate_campaign(base, seed, trial, order):
+    """A different workload is legal only for the full quest-only campaign."""
+    for result in (base, trial):
+        if result["level"] != 60 or result["targetLevel"] != 60:
+            raise ValueError("incomplete campaign")
+    if trial.get("camps") or "campSeconds" in trial["observations"]:
+        raise ValueError("solo campaign used camps")
+    # Only the legacy comparison may enable paid camp visits. In particular,
+    # keep profession, kill/drop XP, starter and timing inputs identical.
+    observations = dict(base["observations"])
+    camp_price = observations.pop("campSeconds", None)
+    if (camp_price not in (None, 60) or (base.get("camps") and not camp_price)
+            or observations.get("combat") != "classic"):
+        raise ValueError("unsupported campaign comparison")
+    validate(dict(base, observations=observations), trial, None)
+    budget = base["combat"]["fights"] + base.get("camps", {}).get("fights", 0)
+    if trial["combat"]["fights"] > min(seed["combat"]["fights"], budget):
+        raise ValueError("extra combat")
+    validate_order(seed, trial, order)
+
+
+def search(root, args, source, target):
     world = root / "world"
-    run(root, LUA, "tools/itinerary_export.lua", logs / "control.json", output=world)
+    run(root, LUA, "tools/itinerary_export.lua", source, output=world)
+    base = json.loads(source.read_bytes())
+    levels = base["levels"] if target == 60 else [v["level"] for v in base["audit"]["rows"]]
     with (root / "bounds.txt").open("w") as out:
-        for a, row in zip(base["actions"], base["audit"]["rows"], strict=True):
-            if a["kind"] != "TurnIn":
-                print(*action_key(a), row["level"], file=out)
+        for action, level in zip(base["actions"], levels, strict=True):
+            if action["kind"] != "TurnIn":
+                print(*action_key(action), level, file=out)
     binary = root / ("search.exe" if os.name == "nt" else "search")
-    run(root, os.environ.get("CXX", "c++"), "-std=c++17", "-O3",
-        ROOT / "tools/itinerary_search.cpp", "-o", binary)
-    run(root, binary, str(args.target), str(args.iterations), str(args.seed))
-    return root / ("sequence" if args.no_binds else "with_inns")
+    if not binary.exists():
+        run(root, os.environ.get("CXX", "c++"), "-std=c++17", "-O3",
+            ROOT / "tools/itinerary_search.cpp", "-o", binary)
+    # Each new pass starts with the previous legal order. It can move
+    # individual pickups independently and relocate entire zone visits.
+    if target == 60:
+        passes = [("initial", 37000, 0), ("visits", 0, 0), ("campaign", 31500, 12),
+                  ("pace", 26000, -6), ("pace", 33000, 30)]
+    else:
+        passes = [("initial", 65000, 0)]
+        if args.refine:
+            passes.append(("campaign", 24000, 12))
+    prefix = world.read_bytes().rsplit(b"ROUTE", 1)[0]
+    for index, (name, iterations, offset) in enumerate(passes):
+        if args.iterations is not None and iterations:
+            iterations = args.iterations
+        intermediate = index < len(passes)-1
+        flags = ["sequence"] if intermediate or args.no_binds else []
+        run(root, binary, str(target), str(iterations), str(args.seed + offset), name, *flags)
+        if intermediate:
+            rows = (root / "sequence").read_bytes()
+            count = len(rows.splitlines())
+            world.write_bytes(prefix + f"ROUTE {count}\n".encode() + rows)
+    order = root / ("sequence" if args.no_binds else "with_inns")
+    if target == 60:
+        adjusted = root / "adjusted.order"
+        run(root, LUA, "tools/itinerary_bridges.lua", source, order, output=adjusted)
+        order = adjusted
+    return order
+
+
+def compile_order(root, source, order):
+    base = json.loads(source.read_bytes())
+    raw = order.read_bytes()
+    key = hashlib.sha256(raw + base["dataVersion"].encode()
+                         + base["terrain"]["version"].encode()).hexdigest()[:16]
+    run(root, LUA, "tools/itinerary_compile.lua", source, order, key, output=root / LIVE)
+    return [tuple(map(int, line.split())) for line in raw.splitlines()]
+
+
+def short_route(root, logs, args, target, saved):
+    base = simulate(root, logs, args.character, target, "control")
+    if target == 41:
+        full = simulate(root, logs, args.character, 60, "control60", True)
+    source = logs / "control.json"
+    order = saved or search(root, args, source, target)
+    rows = compile_order(root, source, order)
+    trial = simulate(root, logs, args.character, target, "trial")
+    validate(base, trial, rows)
+    if target == 41:
+        validate_continuation(full, trial, simulate(root, logs, args.character, 60, "trial60", True))
+    return order, base, trial
+
+
+def campaign_seed(root, logs, baseline):
+    # Some data builds have different starting quests and XP. Retry with
+    # a shorter fixed opening and smaller batches before giving up.
+    source = logs / "seed60.json"
+    for options in [("12", "6", "6"), ("10", "4", "7"), ("9", "6", "7")]:
+        try:
+            run(root, LUA, "tools/itinerary_seed.lua", baseline, *options, output=source)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 3:
+                raise
+        else:
+            return source
+    raise ValueError("no quest-only seed to 60, leaving the installed route unchanged")
 
 
 def build(root, args):
-    logs = ROOT / "build" / "itinerary" / args.character
+    logs = ROOT / "build" / "itinerary" / args.character / str(args.target)
     logs.mkdir(exist_ok=True, parents=True)
     stage(root)
-    base = simulate(root, logs, args.character, args.target, "control")
-    if args.target == 41:
-        full = simulate(root, logs, args.character, 60, "control60", True)
-    order = args.order or search(root, logs, args, base)
-    raw = order.read_bytes()
-    rows = [tuple(map(int, line.split())) for line in raw.splitlines()]
-    key = hashlib.sha256(raw + base["dataVersion"].encode() + base["terrain"]["version"].encode()).hexdigest()[:16]
-    candidate = root / LIVE
-    run(root, LUA, "tools/itinerary_compile.lua", logs / "control.json", order, key, output=candidate)
-    trial = simulate(root, logs, args.character, args.target, "trial")
-    validate(base, trial, rows)
-    if args.target == 41:
-        validate_continuation(full, trial, simulate(root, logs, args.character, 60, "trial60", True))
-    (logs / "validated.order").write_bytes(raw)
-    candidate.replace(ROOT / LIVE)
+    if args.target == 60:
+        baseline = args.baseline
+        if not baseline:
+            # Reproduce the former 41 handoff and its paid continuation as
+            # the time and total fight budget. No camp setting enters the seed.
+            short_route(root, logs, args, 41, None)
+            baseline = logs / "trial60.json"
+        base = json.loads(baseline.read_bytes())
+        if base["observations"]["character"] != args.character:
+            raise ValueError("baseline character mismatch")
+        source = campaign_seed(root, logs, baseline)
+        order = args.order or search(root, args, source, 60)
+        rows = compile_order(root, source, order)
+        trial = simulate(root, logs, args.character, 60, "campaign")
+        validate_campaign(base, json.loads(source.read_bytes()), trial, rows)
+    else:
+        order, base, trial = short_route(root, logs, args, args.target, args.order)
+    (logs / "validated.order").write_bytes(order.read_bytes())
+    (root / LIVE).replace(ROOT / LIVE)
     print(f"Validated {args.character} through {args.target}. Saved "
           f"{base['targetSeconds'] - trial['targetSeconds']:.0f} modeled seconds.")
 
@@ -136,14 +230,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--character", choices=["NightElfHunter", "NightElfDruid", "OrcHunter"],
                         default="NightElfHunter")
-    parser.add_argument("--target", type=int, default=41, help="2 to 41, shorter runs for testing")
+    parser.add_argument("--target", type=int, help="60 for the solo campaign, 2 to 41 for a shorter route")
     parser.add_argument("--order", type=Path, help="revalidate a previously saved order")
-    parser.add_argument("--iterations", type=int, default=65000)
+    parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
+    parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
+    parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
     parser.add_argument("--seed", type=int, default=9)
     parser.add_argument("--no-binds", action="store_true")
     args = parser.parse_args()
-    if not 2 <= args.target <= 41 or args.iterations < 0:
+    if args.target is None:
+        args.target = 60 if args.character == "NightElfHunter" else 41
+    if ((args.target != 60 and not 2 <= args.target <= 41)
+            or (args.iterations is not None and args.iterations < 0)):
         parser.error("invalid level or search budget")
+    if args.refine and (args.target == 60 or args.order):
+        parser.error("--refine requires a new short search")
+    if args.baseline:
+        if args.target != 60:
+            parser.error("--baseline requires a level 60 target")
+        args.baseline = args.baseline.resolve(strict=True)
     if args.order:
         args.order = args.order.resolve(strict=True)
     build_dir = ROOT / "build"

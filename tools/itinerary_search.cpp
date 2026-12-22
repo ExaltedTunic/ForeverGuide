@@ -364,6 +364,14 @@ static int killxp(int L, int mob) {
 // turn in); binds are nQ*16+16*inn
 static vector<int> deadline;
 static int nQ, TARGET;
+// Separate passes keep the short control search deterministic. The last pass
+// prices repeated zone entries and time to 41 as secondary search costs.
+enum class Pass { Initial, Visits, Campaign, Pace };
+static Pass pass = Pass::Initial;
+static constexpr int zoneCost = 170;
+static bool limitedInsertion() {
+  return pass == Pass::Campaign || pass == Pass::Pace;
+}
 static const double HMIN = 120, BINDS = 5;
 static const int CAP = 17;
 static bool NT = false;
@@ -423,7 +431,7 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
     w.xpv.assign(n + 1, 0);
   }
   int L = 1, xp = 0, pos = homeP, log = 0, home = homeP, lz = -1;
-  double t = 0, rdy = 0;
+  double t = 0, rdy = 0, early = 0;
   u64 fm = 0;
   double doneAt = -1;
   auto gain = [&](int x, double at) {
@@ -431,6 +439,8 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
     while (L < 60 && xp >= XPN[L]) {
       xp -= XPN[L];
       L++;
+      if (L == 41)
+        early = at;
       if (L == TARGET && doneAt < 0)
         doneAt = at;
     }
@@ -617,6 +627,8 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
         return e;
       }
       e.T = doneAt;
+      if (pass == Pass::Pace)
+        e.T += e.zch * zoneCost + early * 0.5;
       e.end = i + 1;
       if (rec) {
         w.lv[i + 1] = L;
@@ -701,7 +713,12 @@ static Ins best(const VI &R, const Wk &w, int q, int lo, mt19937 &r) {
   }
   // f[j][i]: best cost with actions 0..j placed, action j in gap <= i
 
-  for (int i = g0; i <= n; i++) {
+  // Late refinements only need gaps close to the original quest window.
+  int stop = n;
+  if (limitedInsertion())
+    while (stop > g0 && w.lv[stop] > deadline[q * 16] + 1)
+      stop--;
+  for (int i = g0; i <= stop; i++) {
     int s = w.lv[min(i, n)] >= SPLV;
     int a = i ? apt(R[i - 1]) : homeP;
     int b = i < n ? apt(R[i]) : -1;
@@ -752,11 +769,11 @@ static Ins best(const VI &R, const Wk &w, int q, int lo, mt19937 &r) {
       pj[j][i] = bp;
     }
   }
-  if (f[m - 1][n] >= INF)
+  if (f[m - 1][stop] >= INF)
     return best;
-  best.d = f[m - 1][n];
+  best.d = f[m - 1][stop];
   best.n = m;
-  int j = m - 1, i = n;
+  int j = m - 1, i = stop;
   while (j >= 0) {
     int g = fb[j][i], h = pj[j][i];
     if (g < 0) {
@@ -802,9 +819,120 @@ static void apply(VI &R, Wk &w, int q, const Ins &b) {
   w.lv.swap(lv);
   w.lg.swap(lg);
 }
+// Move a single action or a short visit without relocating its whole chain.
+// Rank insertion gaps on a cheap all-flights matrix, then check every move
+// on the actual learned graph from level one. Preserve the last reward.
+static void polish(VI &path, int limit, int rounds, mt19937 &rng) {
+  Wk live, probe;
+  auto e = eval(path, live, true);
+  double clock = e.T;
+  const int n = path.size();
+  if (n < 4)
+    return;
+  uniform_real_distribution<double> u(0, 1);
+  VI trial;
+  const bool pace = pass == Pass::Pace;
+  const int slack = pace ? zoneCost : 5;
+  for (int step = 0; step < rounds; step++) {
+    int begin = int(u(rng) * (n - 1));
+    // Bias towards expensive approaches and departures.
+    for (int attempt = 0;
+         attempt < 5 && live.tl[begin] + live.tl[begin + 1] < 100; attempt++)
+      begin = int(u(rng) * (n - 1));
+    const int zone = P[apt(path[begin])].z;
+    int left = begin, right = begin + 1;
+    int length = 1 + int((pace ? 38 : 18) * u(rng) * u(rng));
+    if (u(rng) < 0.42)
+      length = 1;
+    while (right - left < length) {
+      bool front = left > 0 && P[apt(path[left - 1])].z == zone;
+      bool back = right < n - 1 && P[apt(path[right])].z == zone;
+      if (!front && !back)
+        break;
+      if (front && (!back || u(rng) < 0.5))
+        left--;
+      else
+        right++;
+    }
+    // Retain acceptance before work and the reward after it.
+    int lo = max(0, left - 620), hi = min(n - 1, right + 620);
+    for (int a = left; a < right; a++) {
+      int q = path[a] >> 4;
+      int k = path[a] & 15;
+      for (int i = left - 1; i >= lo; i--)
+        if ((path[i] >> 4) == q && (k == 15 || (path[i] & 15) == 0)) {
+          lo = i + 1;
+          break;
+        }
+      for (int i = right; i < hi; i++)
+        if ((path[i] >> 4) == q && (k == 0 || (path[i] & 15) == 15)) {
+          hi = i;
+          break;
+        }
+    }
+    if (lo == left && hi == right)
+      continue;
+    int first = apt(path[left]), last = apt(path[right - 1]);
+    auto gap = [&](int i, int j) {
+      int a = i ? apt(path[i - 1]) : homeP, b = apt(path[j]);
+      const auto &t = TA[live.lv[i] >= SPLV];
+      return t[a * (size_t)nP + first] + t[last * (size_t)nP + b] -
+             t[a * (size_t)nP + b];
+    };
+    double price = gap(left, right);
+    double best = price + slack;
+    int at = -1;
+    double noise = 1 + u(rng) * 90;
+    for (int i = lo; i <= hi; i++) {
+      if (i >= left && i <= right)
+        continue;
+      if (P[apt(path[i])].z != zone && (!i || P[apt(path[i - 1])].z != zone))
+        continue;
+      double cost = gap(i, i);
+      if (cost > price + slack)
+        continue;
+      // Prefer joining a visit over creating another crossing.
+      if (pace && i > 0 && P[apt(path[i - 1])].z == zone &&
+          P[apt(path[i])].z == zone)
+        cost -= zoneCost;
+      cost += noise * u(rng);
+      if (cost < best) {
+        at = i;
+        best = cost;
+      }
+    }
+    if (at < 0)
+      continue;
+    trial = path;
+    if (at < left)
+      rotate(trial.begin() + at, trial.begin() + left, trial.begin() + right);
+    else
+      rotate(trial.begin() + left, trial.begin() + right, trial.begin() + at);
+    auto test = eval(trial, probe, true, clock);
+    if (test.fights > limit || test.T + 0.01 >= clock)
+      continue;
+    path.swap(trial);
+    swap(live, probe);
+    clock = test.T;
+  }
+}
+
 // The wrapper generates world and bounds.txt in an isolated build directory.
 int main(int argc, char **argv) {
-  if (argc != 4)
+  if (argc < 4 || argc > 6)
+    return 1;
+  if (argc >= 5) {
+    string name(argv[4]);
+    if (name == "visits")
+      pass = Pass::Visits;
+    else if (name == "campaign")
+      pass = Pass::Campaign;
+    else if (name == "pace")
+      pass = Pass::Pace;
+    else if (name != "initial")
+      return 1;
+  }
+  if (argc == 6 && string(argv[5]) != "sequence")
     return 1;
   TARGET = stoi(argv[1]);
   int iterations = stoi(argv[2]), seed = stoi(argv[3]);
@@ -1066,9 +1194,15 @@ int main(int argc, char **argv) {
   uniform_real_distribution<double> U(0, 1);
   VI B = R, C = R, inR(nQ, 0);
   double bT = e.T, cT = e.T;
-  int maxRuin = 22;
+  int maxRuin = pass == Pass::Pace ? 9 : limitedInsertion() ? 11 : 22;
+  const double heat = pass == Pass::Pace ? 90 : limitedInsertion() ? 100 : 400;
   for (int iteration = 0; iteration < iterations; iteration++) {
-    double temp = 400 * pow(0.01, double(iteration) / iterations);
+    if (limitedInsertion() && iteration > 0 && iteration % 9000 == 0) {
+      polish(B, maxFights, 36000, r);
+      C = B;
+      bT = cT = eval(B, w, true).T;
+    }
+    double temp = heat * pow(0.01, double(iteration) / iterations);
     VI S = C;
     w2.lv = w.lv;
     w2.lg = w.lg;
@@ -1292,13 +1426,17 @@ int main(int argc, char **argv) {
         out << Q[q].id << " " << (k == 15 ? 9 : k) << "\n";
     }
   };
+  if (pass != Pass::Initial)
+    polish(B, maxFights, pass == Pass::Visits ? 60000 : 160000, r);
   writeOrder(B, "sequence");
+  if (argc == 6)
+    return 0;
   R = B;
   e = eval(R, w, true);
   // Compare a bind with its full downstream cooldown and approach cost.
   double T = e.T;
   int nb = 0;
-  while (nb < 32) {
+  while (nb < (pass == Pass::Pace ? 20 : 32)) {
     double bt = T - 15;
     VI bs;
     string d;

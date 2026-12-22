@@ -73,3 +73,65 @@ class ItineraryTests(unittest.TestCase):
             self.check()
         self.trial["camps"]["fights"] = 19
         self.check()
+
+
+class CampaignTests(unittest.TestCase):
+    def setUp(self):
+        self.base = report()
+        self.base.update(level=60, targetLevel=60,
+                         observations=dict(combat="classic", character="NightElfHunter", campSeconds=60),
+                         camps=dict(fights=10))
+        self.trial = copy.deepcopy(self.base)
+        del self.trial["camps"]
+        del self.trial["observations"]["campSeconds"]
+        self.trial.update(targetSeconds=250, combat=dict(fights=12),
+                          itinerary=dict(actions=2, repairs=0, binds=[]))
+        for a in self.trial["actions"]:
+            a["questId"] = 2
+        self.order = [(2, 0), (2, 9)]
+        self.seed = dict(combat=dict(fights=14), actions=copy.deepcopy(self.trial["actions"]))
+
+    def check(self):
+        itinerary.validate_campaign(self.base, self.seed, self.trial, self.order)
+
+    def test_quests_replace_paid_camps(self):
+        self.check()
+        self.trial["combat"]["fights"] = 14
+        with self.assertRaisesRegex(ValueError, "combat"):
+            self.check()
+
+    def test_cannot_add_camps_or_fake_xp(self):
+        self.trial["observations"]["campSeconds"] = 60
+        with self.assertRaisesRegex(ValueError, "camp"):
+            self.check()
+        del self.trial["observations"]["campSeconds"]
+        self.trial["camps"] = dict(fights=1)
+        with self.assertRaisesRegex(ValueError, "camp"):
+            self.check()
+        del self.trial["camps"]
+        self.trial["observations"]["killXp"] = {"1": 100000}
+        with self.assertRaisesRegex(ValueError, "observations"):
+            self.check()
+
+    def test_stall_and_early_finish_are_rejected(self):
+        self.trial["level"] = 48
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.check()
+        self.trial["level"] = 60
+        self.trial["actions"].pop()
+        with self.assertRaisesRegex(ValueError, "diverged"):
+            self.check()
+
+    def test_no_fallback_or_extra_quest_fights(self):
+        self.trial["itinerary"]["repairs"] = 1
+        with self.assertRaisesRegex(ValueError, "diverged"):
+            self.check()
+        self.trial["itinerary"]["repairs"] = 0
+        self.seed["combat"]["fights"] = 11
+        with self.assertRaisesRegex(ValueError, "combat"):
+            self.check()
+
+    def test_comparison_cannot_inflate_camp_cost(self):
+        self.base["observations"]["campSeconds"] = 600
+        with self.assertRaisesRegex(ValueError, "comparison"):
+            self.check()

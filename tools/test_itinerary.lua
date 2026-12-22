@@ -115,4 +115,33 @@ assert(guide.Flight(ctx,{fpDiscoveryDetourMaxYards=200},nodes).nodeId=="B")
 assert(not ctx.flightPaths[27])
 ctx.flightPaths[27]=true
 assert(not guide.Flight(ctx,{fpDiscoveryDetourMaxYards=200},nodes))
+-- A fresh build can recover held work much later in a long level. No
+-- empty-log guess, completed objective, other zone or partner shortcut.
+p.level, plan.target = 48, 60
+s.itinerary = {key="previous"}
+s.skippedStops, ctx.completedSet = {}, {}
+plan.rows, plan.levels, plan.work = {}, {[48]=1,[59]=53}, {[1]={51,52}, [2]={53}}
+for i=1,50 do plan.rows[i] = {3,0,48} end
+plan.rows[51], plan.rows[52], plan.rows[53] = {1,1,48}, {1,9,48}, {2,9,59}
+ctx.logMap = {}
+assert(not nextStop())
+ctx.logMap[1] = {}
+assert(not nextStop(), "missing objective prerequisite")
+ctx.completedSet[10] = true
+assert(nextStop().index==51 and calls==1)
+ctx.logMap[1].done = true
+assert(not nextStop(), "completed work is no anchor")
+ctx.logMap[1].ready = true
+assert(nextStop().index==52)
+s.partner = {}
+assert(not nextStop())
+s.partner = nil
+p.zoneId = 2
+assert(not nextStop())
+p.zoneId, p.level = 1, 59
+s.itinerary = {key="k",index=51}
+ctx.logMap[2] = {ready=true}
+assert(nextStop().index==53)
+p.level = 60
+assert(not nextStop())
 print("Itinerary checks passed")
