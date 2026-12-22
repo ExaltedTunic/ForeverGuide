@@ -1,0 +1,1335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Offline fixed-work optimizer, adapted from the supplied opt4 review
+// prototype. Only reads the local exporter format. Prices here rank proposals,
+// never reported times. The build must pass the production Lua replay before
+// use. Keep a fixed iteration budget so processor speed does not set the route.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+using namespace std;
+typedef uint64_t u64;
+typedef vector<int> VI;
+static const float INF = 1e9f;
+struct Pt {
+  int z;
+  double x, y;
+};
+struct Ob {
+  int p, fights;
+  double secs;
+  int lo, hi, npc, item, src;
+  vector<pair<int, int>> share;
+};
+struct Qu {
+  int exempt = 0;
+  int id, lvl, ql, minl, maxl, xp, combat, maxuse;
+  double ts;
+  int gp, tp, excl, parent, dis, until, start;
+  vector<Ob> o;
+  vector<VI> pre;
+  VI kids;
+  VI desc;
+};
+static vector<Qu> Q;
+static vector<Pt> P;
+static unordered_map<int, int> qi;
+static double SPD[2] = {7, 9.1}, GF = 1.3;
+static int SPLV = 20;
+struct Nd {
+  int z;
+  double x, y;
+  int fl;
+};
+static vector<Nd> N;
+struct Ed {
+  int a, b;
+  double c;
+  int k;
+};
+static vector<Ed> E;
+static map<int, pair<double, double>> Z;
+static VI inns;
+static int homeP;
+static int XPN[64];
+static unordered_map<int, unordered_map<u64, double>> W;
+static bool hasW = false;
+static map<tuple<int, long, long>, int> pidx;
+static int pt(int z, double x, double y) {
+  auto k = make_tuple(z, lround(x * 10000), lround(y * 10000));
+  auto it = pidx.find(k);
+  if (it != pidx.end())
+    return it->second;
+  int i = P.size();
+  P.push_back({z, x, y});
+  pidx[k] = i;
+  return i;
+}
+static int code(double x, double y) {
+  return (int)floor(x * 100 + 0.5) * 10001 + (int)floor(y * 100 + 0.5);
+}
+struct Row {
+  int code;
+  double x, y;
+};
+static unordered_map<int, vector<Row>> ORG;
+static double yards(int z, double ax, double ay, double bx, double by) {
+  auto it = Z.find(z);
+  double sx = 1000, sy = 1000;
+  if (it != Z.end()) {
+    sx = it->second.first;
+    sy = it->second.second;
+  }
+  double dx = (bx - ax) / 100 * sx, dy = (by - ay) / 100 * sy;
+  return sqrt(dx * dx + dy * dy);
+}
+static double ground(int z, double ax, double ay, double bx, double by,
+                     double sp) {
+  double d = yards(z, ax, ay, bx, by);
+  if (hasW) {
+    auto w = W.find(z);
+    if (w != W.end()) {
+      int a = code(ax, ay), b = code(bx, by);
+      double extra = 0;
+      auto f = w->second.find(((u64)a << 32) | (unsigned)b);
+      double c = -1;
+      if (f != w->second.end())
+        c = f->second;
+      else if (d >= 40) {
+        auto &rows = ORG[z];
+        double best = 1e18;
+        auto dm = Z[z];
+        double px = ax * dm.first / 100, py = ay * dm.second / 100;
+        bool own = false;
+        for (auto &r : rows)
+          if (r.code == a) {
+            own = true;
+            break;
+          }
+        if (!own)
+          for (auto &r : rows) {
+            double q = (r.x - px) * (r.x - px) + (r.y - py) * (r.y - py);
+            if (q <= 64 && q < best) {
+              auto g = w->second.find(((u64)r.code << 32) | (unsigned)b);
+              if (g != w->second.end()) {
+                best = q;
+                c = g->second;
+                extra = sqrt(q);
+              }
+            }
+          }
+      }
+      if (c >= 0) {
+        double y = max(d, floor(c / 1e6) * 0.1 + extra),
+               wet = min(y, fmod(c, 1e6) * 0.1);
+        return (y - wet) / sp + wet / min(sp, 14.0 / 3);
+      }
+    }
+  }
+  return d * GF / sp;
+}
+static int nP, nF;
+static VI FN;
+static vector<float> D0[2], UP[2], DN[2], TA[2], DIR[2];
+static vector<VI> nearF;
+static vector<double> FE;
+struct FFc {
+  vector<float> f[2];
+};
+static thread_local unordered_map<u64, FFc> ffc;
+static void prep() {
+  int n = N.size();
+  nP = P.size();
+  for (int i = 0; i < n; i++)
+    if (N[i].fl)
+      FN.push_back(i);
+  nF = FN.size();
+  if (nF > 64) {
+    fprintf(stderr, "too many flight nodes %d\n", nF);
+    exit(1);
+  }
+  VI fi(n, -1);
+  for (int i = 0; i < nF; i++)
+    fi[FN[i]] = i;
+  FE.assign(nF * nF, 1e9);
+  for (auto &e : E)
+    if (e.k == 1 && fi[e.a] >= 0 && fi[e.b] >= 0)
+      FE[fi[e.a] * nF + fi[e.b]] = min(FE[fi[e.a] * nF + fi[e.b]], e.c);
+  for (int s = 0; s < 2; s++) {
+    auto &D = D0[s];
+    D.assign(n * n, INF);
+    for (int i = 0; i < n; i++)
+      D[i * n + i] = 0;
+    for (auto &e : E)
+      if (e.k != 1)
+        D[e.a * n + e.b] = min(D[e.a * n + e.b], (float)e.c);
+    for (int i = 0; i < n; i++)
+      for (int j = 0; j < n; j++)
+        if (i != j && N[i].z == N[j].z)
+          D[i * n + j] =
+              min(D[i * n + j], (float)ground(N[i].z, N[i].x, N[i].y, N[j].x,
+                                              N[j].y, SPD[s]));
+    for (int k = 0; k < n; k++)
+      for (int i = 0; i < n; i++) {
+        float a = D[i * n + k];
+        if (a < INF)
+          for (int j = 0; j < n; j++)
+            D[i * n + j] = min(D[i * n + j], a + D[k * n + j]);
+      }
+    map<int, VI> nz;
+    for (int i = 0; i < n; i++)
+      nz[N[i].z].push_back(i);
+    vector<float> up(nP * (size_t)n, INF), wk(nP * (size_t)n, INF);
+    for (int p = 0; p < nP; p++)
+      for (int a : nz[P[p].z]) {
+        float w = ground(P[p].z, P[p].x, P[p].y, N[a].x, N[a].y, SPD[s]);
+        wk[p * (size_t)n + a] =
+            ground(P[p].z, N[a].x, N[a].y, P[p].x, P[p].y, SPD[s]);
+        for (int j = 0; j < n; j++)
+          up[p * (size_t)n + j] = min(up[p * (size_t)n + j], w + D[a * n + j]);
+      }
+    UP[s].assign(nP * (size_t)nF, INF);
+    DN[s].assign(nF * (size_t)nP, INF);
+    for (int p = 0; p < nP; p++)
+      for (int f = 0; f < nF; f++) {
+        UP[s][p * nF + f] = up[p * (size_t)n + FN[f]];
+        float b = INF;
+        for (int a : nz[P[p].z])
+          b = min(b, D[FN[f] * n + a] + wk[p * (size_t)n + a]);
+        DN[s][f * (size_t)nP + p] = b;
+      }
+    DIR[s].assign(nP * (size_t)nP, INF);
+    for (int p = 0; p < nP; p++)
+      for (int q = 0; q < nP; q++) {
+        float b = INF;
+        if (p == q)
+          b = 0;
+        else {
+          if (P[p].z == P[q].z)
+            b = ground(P[p].z, P[p].x, P[p].y, P[q].x, P[q].y, SPD[s]);
+          if (b > 60)
+            for (int a : nz[P[q].z])
+              b = min(b, up[p * (size_t)n + a] + wk[q * (size_t)n + a]);
+        }
+        DIR[s][p * (size_t)nP + q] = b;
+      }
+    vector<float> ff(nF * nF, INF);
+    for (int i = 0; i < nF; i++)
+      for (int j = 0; j < nF; j++)
+        ff[i * nF + j] =
+            i == j ? 0 : min(D[FN[i] * n + FN[j]], (float)FE[i * nF + j]);
+    for (int k = 0; k < nF; k++)
+      for (int i = 0; i < nF; i++)
+        for (int j = 0; j < nF; j++)
+          ff[i * nF + j] = min(ff[i * nF + j], ff[i * nF + k] + ff[k * nF + j]);
+    TA[s] = DIR[s];
+    for (int p = 0; p < nP; p++) {
+      vector<float> A(nF, INF);
+      for (int g = 0; g < nF; g++)
+        for (int f = 0; f < nF; f++)
+          A[g] = min(A[g], UP[s][p * nF + f] + ff[f * nF + g]);
+      for (int q = 0; q < nP; q++) {
+        float b = TA[s][p * (size_t)nP + q];
+        if (b > 60)
+          for (int g = 0; g < nF; g++)
+            b = min(b, A[g] + DN[s][g * (size_t)nP + q]);
+        TA[s][p * (size_t)nP + q] = b;
+      }
+    }
+  }
+  nearF.assign(nP, VI());
+  for (int p = 0; p < nP; p++) {
+    vector<pair<double, int>> v;
+    for (int f = 0; f < nF; f++)
+      if (N[FN[f]].z == P[p].z) {
+        double d = yards(P[p].z, P[p].x, P[p].y, N[FN[f]].x, N[FN[f]].y);
+        if (d <= 200)
+          v.push_back({d, f});
+      }
+    sort(v.begin(), v.end());
+    for (auto &k : v)
+      nearF[p].push_back(k.second);
+  }
+}
+static VI fnP; // point index of each flight node
+static const vector<float> &ffs(u64 m, int s) {
+  if (ffc.size() > 2048)
+    ffc.clear();
+  auto &c = ffc[m];
+  if (c.f[0].empty()) {
+    int n = N.size();
+    for (int t = 0; t < 2; t++) {
+      auto &ff = c.f[t];
+      ff.assign(nF * nF, INF);
+      VI k;
+      for (int i = 0; i < nF; i++)
+        if (m >> i & 1)
+          k.push_back(i);
+      for (int i : k)
+        for (int j : k)
+          ff[i * nF + j] =
+              i == j ? 0 : min(D0[t][FN[i] * n + FN[j]], (float)FE[i * nF + j]);
+      for (int a : k)
+        for (int i : k)
+          for (int j : k)
+            ff[i * nF + j] =
+                min(ff[i * nF + j], ff[i * nF + a] + ff[a * nF + j]);
+    }
+  }
+  return c.f[s];
+}
+static inline float travel(int p, int q, int s, u64 m) {
+  float d = DIR[s][p * (size_t)nP + q];
+  float lo = TA[s][p * (size_t)nP + q];
+  if (d <= lo + 0.01f)
+    return d;
+  const auto &ff = ffs(m, s);
+  int k[64], n = 0;
+  for (u64 r = m; r; r &= r - 1)
+    k[n++] = __builtin_ctzll(r);
+  for (int i = 0; i < n; i++) {
+    float a = UP[s][p * nF + k[i]];
+    if (a >= d)
+      continue;
+    for (int j = 0; j < n; j++) {
+      float c = a + ff[k[i] * nF + k[j]] + DN[s][k[j] * (size_t)nP + q];
+      if (c < d)
+        d = c;
+    }
+  }
+  return d;
+}
+static int KX[64][70];
+
+static int questxp(int base, int ql, int cl) {
+  double m = 2 * (ql - cl) + 20;
+  if (m < 1)
+    m = 1;
+  if (m > 10)
+    m = 10;
+  double xp = base * m / 10;
+  if (xp <= 100)
+    xp = 5 * floor((xp + 2) / 5);
+  else if (xp <= 500)
+    xp = 10 * floor((xp + 5) / 10);
+  else if (xp <= 1000)
+    xp = 25 * floor((xp + 12) / 25);
+  else
+    xp = 50 * floor((xp + 25) / 50);
+  return (int)xp;
+}
+static int killxp(int L, int mob) {
+  if (L >= 60)
+    return 0;
+  double base = 45 + 5 * L;
+  auto R = [](double x) {
+    double n = floor(x);
+    if (x - n == 0.5)
+      return (int)(n + fmod(n, 2.0));
+    return (int)floor(x + 0.5);
+  };
+  if (mob >= L)
+    return R(base * (20 + min(4, mob - L)) / 20);
+  int gray = L <= 5 ? 0 : L <= 39 ? L - 5 - L / 10 : L - 1 - L / 5;
+  if (mob <= gray)
+    return 0;
+  int zd = L < 8    ? 5
+           : L < 10 ? 6
+           : L < 12 ? 7
+           : L < 16 ? 8
+           : L < 20 ? 9
+           : L < 30 ? 11
+           : L < 40 ? 12
+           : L < 45 ? 13
+           : L < 50 ? 14
+           : L < 55 ? 15
+                    : 16;
+  return R(base * (zd + mob - L) / zd);
+}
+// ---- route model. action = quest*16 + step (0 accept, 1..14 objective, 15
+// turn in); binds are nQ*16+16*inn
+static vector<int> deadline;
+static int nQ, TARGET;
+static const double HMIN = 120, BINDS = 5;
+static const int CAP = 17;
+static bool NT = false;
+static inline int apt(int a) {
+  int q = a >> 4, k = a & 15;
+  if (q >= nQ)
+    return inns.at(q - nQ);
+  return k == 0 ? Q[q].gp : k == 15 ? Q[q].tp : Q[q].o[k - 1].p;
+}
+static inline int win(int L) { return (L <= 4 ? 2 : 3); }
+static bool triv(const Qu &u, int L) {
+  if (L <= u.exempt)
+    return false;
+  double cap = L <= 10 ? min(100.0, XPN[L] * 0.01) : 100;
+  if (L <= u.maxuse && u.xp > cap)
+    return false;
+  for (int k : u.desc)
+    if (L <= Q[k].maxuse && Q[k].xp > cap)
+      return false;
+  return true;
+}
+struct Ev {
+  int fights = 0;
+  double T = 1e18, travel = 0, work = 0;
+  int end = 0, hearth = 0, zch = 0, bad = -1, why = 0, turn = 0;
+  double sumlog = 0;
+};
+struct Wk {
+  vector<uint8_t> st;
+  vector<int> od;
+  vector<float> sh;
+  vector<int> lv, lg;
+  vector<double> tm;
+  vector<int> shoff;
+  vector<double> tl;
+  vector<uint8_t> hh;
+  VI grp;
+  VI xpv;
+};
+static VI shoff;
+static int nSh;
+static int nG = 0;
+static VI gid;
+static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
+  Ev e;
+  w.st.assign(nQ, 0);
+  w.od.assign(nQ, 0);
+  w.sh.assign(nSh, 0);
+  w.grp.assign(nG + 1, 0);
+  int n = R.size();
+  if (rec) {
+    w.lv.assign(n + 1, 0);
+    w.lg.assign(n + 1, 0);
+    w.tm.assign(n + 1, 0);
+    w.tl.assign(n + 1, 0);
+    w.hh.assign(n + 1, 0);
+    w.xpv.assign(n + 1, 0);
+  }
+  int L = 1, xp = 0, pos = homeP, log = 0, home = homeP, lz = -1;
+  double t = 0, rdy = 0;
+  u64 fm = 0;
+  double doneAt = -1;
+  auto gain = [&](int x, double at) {
+    xp += x;
+    while (L < 60 && xp >= XPN[L]) {
+      xp -= XPN[L];
+      L++;
+      if (L == TARGET && doneAt < 0)
+        doneAt = at;
+    }
+  };
+  auto learn = [&]() {
+    for (;;) {
+      int s = L >= SPLV;
+      int f = -1;
+      for (int g : nearF[pos])
+        if (!(fm >> g & 1)) {
+          f = g;
+          break;
+        }
+      if (f < 0)
+        return;
+      float c = travel(pos, fnP[f], s, fm);
+      t += c;
+      e.travel += c;
+      pos = fnP[f];
+      fm |= 1ull << f;
+    }
+  };
+  for (int i = 0; i < n; i++) {
+    learn();
+    int a = R[i], q = a >> 4, k = a & 15, p = apt(a), s = L >= SPLV;
+    if (rec) {
+      w.lv[i] = L;
+      w.lg[i] = log;
+      w.tm[i] = t;
+      w.xpv[i] = xp;
+    }
+    float c = travel(pos, p, s, fm);
+    bool h = false;
+    if (t >= rdy && c > HMIN) {
+      float g = 10 + travel(home, p, s, fm);
+      if (c - g >= HMIN) {
+        c = g;
+        h = true;
+      }
+    }
+    if (c >= INF / 2) {
+      e.bad = i;
+      e.why = 1;
+      return e;
+    }
+    if (h) {
+      rdy = t + 10 + 3600;
+      e.hearth++;
+    }
+    t += c;
+    e.travel += c;
+    pos = p;
+    if (rec) {
+      w.tl[i] = c;
+      w.hh[i] = h;
+    }
+    if (q >= nQ) {
+      home = p;
+      t += BINDS;
+      continue;
+    }
+    if (P[p].z != lz) {
+      if (lz >= 0)
+        e.zch++;
+      lz = P[p].z;
+    }
+    Qu &u = Q[q];
+    if (k != 15 && L > deadline[a]) {
+      e.bad = i;
+      e.why = 13;
+      return e;
+    }
+    if (k == 0) {
+      if (w.st[q] || log >= CAP) {
+        e.bad = i;
+        e.why = 2;
+        return e;
+      }
+      if (L < u.minl || u.ql > L + win(L) || (u.maxl > 0 && L > u.maxl) ||
+          (NT && triv(u, L))) {
+        e.bad = i;
+        e.why = 3;
+        return e;
+      }
+      for (auto &g : u.pre) {
+        bool ok = false;
+        for (int x : g)
+          if (x >= 0 && w.st[x] == 2) {
+            ok = true;
+            break;
+          }
+        if (!ok) {
+          e.bad = i;
+          e.why = 4;
+          return e;
+        }
+      }
+      if (gid[q] >= 0 && w.grp[gid[q]]) {
+        e.bad = i;
+        e.why = 5;
+        return e;
+      }
+      if (u.parent != -1) {
+        int x = u.parent;
+        if (x < 0 || w.st[x] != 1) {
+          e.bad = i;
+          e.why = 6;
+          return e;
+        }
+      }
+      if (u.dis >= 0 && w.st[u.dis]) {
+        e.bad = i;
+        e.why = 6;
+        return e;
+      }
+      if (u.until >= 0 && w.st[u.until] == 2) {
+        e.bad = i;
+        e.why = 6;
+        return e;
+      }
+      if (u.start != -1) {
+        int x = u.start;
+        if (x < 0 || !w.st[x]) {
+          e.bad = i;
+          e.why = 6;
+          return e;
+        }
+      }
+      w.st[q] = 1;
+      log++;
+    } else if (k == 15) {
+      if (w.st[q] != 1 || w.od[q] != (1 << u.o.size()) - 1) {
+        e.bad = i;
+        e.why = 7;
+        return e;
+      }
+      w.st[q] = 2;
+      log--;
+      if (gid[q] >= 0)
+        w.grp[gid[q]]++;
+      t += u.ts;
+      e.work += u.ts;
+      e.turn++;
+      gain(questxp(u.xp, u.lvl, L), t);
+    } else {
+      Ob &o = u.o[k - 1];
+      if (w.st[q] != 1 || (w.od[q] >> (k - 1) & 1)) {
+        e.bad = i;
+        e.why = 8;
+        return e;
+      }
+      if (o.src != -1 && (o.src < 0 || w.st[o.src] != 2)) {
+        e.bad = i;
+        e.why = 9;
+        return e;
+      }
+      w.od[q] |= 1 << (k - 1);
+      if (o.fights > 0) {
+        int cnt = max(0, o.fights - (int)(w.sh[shoff[q] + k - 1] + 0.5f));
+        if (cnt > 0)
+          for (auto &y : o.share)
+            if (w.st[y.first] == 1 && !(w.od[y.first] >> y.second & 1)) {
+              float &v = w.sh[shoff[y.first] + y.second];
+              v = min((float)Q[y.first].o[y.second].fights, v + cnt);
+            }
+        e.fights += cnt;
+        double sec = cnt * 20.0;
+        for (int j = 1; j <= cnt; j++) {
+          int mob = o.lo + (int)floor((j - 0.5) * (1 + o.hi - o.lo) / cnt);
+          gain(KX[L][mob], t + sec * j / cnt);
+        }
+        t += sec;
+        e.work += sec;
+      } else {
+        t += o.secs;
+        e.work += o.secs;
+      }
+    }
+    e.sumlog += log;
+    if (doneAt >= 0) {
+      if (i + 1 < n) {
+        e.bad = i;
+        e.why = 12;
+        return e;
+      }
+      e.T = doneAt;
+      e.end = i + 1;
+      if (rec) {
+        w.lv[i + 1] = L;
+        w.lg[i + 1] = log;
+        w.tm[i + 1] = t;
+      }
+      return e;
+    }
+    if (t > cut) {
+      e.bad = i;
+      e.why = 10;
+      return e;
+    }
+  }
+  e.end = n;
+  e.bad = n;
+  e.why = 11;
+  e.T = 1e17;
+  double miss = XPN[L] - xp;
+  for (int l = L + 1; l < TARGET; l++)
+    miss += XPN[l];
+  e.T = 1e12 + miss;
+  if (rec) {
+    w.lv[n] = L;
+    w.lg[n] = log;
+    w.tm[n] = t;
+  }
+  return e;
+}
+static double estXp(int q, int L) {
+  double x = questxp(Q[q].xp, Q[q].lvl, L);
+  for (auto &o : Q[q].o)
+    if (o.fights > 0)
+      x += o.fights * KX[min(60, max(1, L))][(o.lo + o.hi) / 2];
+  return x;
+}
+static double estWork(int q) {
+  double t = Q[q].ts;
+  for (auto &o : Q[q].o)
+    t += o.fights > 0 ? o.fights * 20.0 : o.secs;
+  return t;
+}
+struct Ins {
+  double d = 1e18;
+  int g[17];
+  int k[17];
+  int n = 0;
+  int L = 1;
+};
+// Best insertion of quest q into R by dynamic programming over gaps, using the
+// all-flights estimate.
+static Ins best(const VI &R, const Wk &w, int q, int lo, mt19937 &r) {
+  Ins best;
+  Qu &u = Q[q];
+  int m = u.o.size() + 2;
+  int n = R.size();
+  int acts[17], kk[17];
+  kk[0] = 0;
+  for (int i = 0; i < (int)u.o.size(); i++)
+    kk[i + 1] = i + 1;
+  kk[m - 1] = 15;
+  if (m > 3)
+    shuffle(kk + 1, kk + m - 1, r);
+  for (int i = 0; i < m; i++)
+    acts[i] = kk[i] == 0 ? u.gp : kk[i] == 15 ? u.tp : u.o[kk[i] - 1].p;
+  static thread_local vector<float> f[17];
+  static thread_local vector<int> fb[17], pj[17];
+  // first gap where level gate holds
+  int g0 = lo;
+  while (g0 <= n) {
+    int L = w.lv[min(g0, n)];
+    if (L >= u.minl && u.ql <= L + win(L) && (u.maxl <= 0 || L <= u.maxl))
+      break;
+    g0++;
+  }
+  if (g0 > n)
+    return best;
+  for (int j = 0; j < m; j++) {
+    f[j].assign(n + 2, INF);
+    fb[j].assign(n + 2, -1);
+    pj[j].assign(n + 2, -1);
+  }
+  // f[j][i]: best cost with actions 0..j placed, action j in gap <= i
+
+  for (int i = g0; i <= n; i++) {
+    int s = w.lv[min(i, n)] >= SPLV;
+    int a = i ? apt(R[i - 1]) : homeP;
+    int b = i < n ? apt(R[i]) : -1;
+    const float *TS = TA[s].data();
+    float base = b >= 0 ? TS[a * (size_t)nP + b] : 0;
+    int LG = w.lg[min(i, n)], LV = w.lv[min(i, n)];
+    bool okA =
+        LG < CAP && (u.maxl <= 0 || LV <= u.maxl) && !(NT && triv(u, LV));
+    for (int j = 0; j < m; j++) {
+      float bc = f[j][i - 1 >= 0 ? i - 1 : 0];
+      int bb = i - 1 >= 0 ? fb[j][i - 1] : -1,
+          bp = i - 1 >= 0 ? pj[j][i - 1] : -1;
+      if (i == g0) {
+        bc = INF;
+        bb = bp = -1;
+      }
+      if (j < m - 1 && LG >= CAP) {
+        bc = INF;
+        bb = bp = -1;
+      }
+      if (kk[j] != 15 && LV > deadline[q * 16 + kk[j]]) {
+        f[j][i] = bc;
+        fb[j][i] = bb;
+        pj[j][i] = bp;
+        continue;
+      }
+      float chain = 0;
+      for (int h = j; h >= 0; h--) { // actions h..j together in gap i
+        if (kk[h] != 15 && LV > deadline[q * 16 + kk[h]])
+          break;
+        if (h < j)
+          chain += TS[acts[h] * (size_t)nP + acts[h + 1]];
+        float pre = h == 0 ? 0 : (i > g0 && LG < CAP ? f[h - 1][i - 1] : INF);
+        if (pre >= INF)
+          continue;
+        if (h == 0 && !okA)
+          continue;
+        float c = pre + TS[a * (size_t)nP + acts[h]] + chain +
+                  (b >= 0 ? TS[acts[j] * (size_t)nP + b] : 0) - base;
+        if (c < bc) {
+          bc = c;
+          bb = i;
+          bp = h;
+        }
+      }
+      f[j][i] = bc;
+      fb[j][i] = bb;
+      pj[j][i] = bp;
+    }
+  }
+  if (f[m - 1][n] >= INF)
+    return best;
+  best.d = f[m - 1][n];
+  best.n = m;
+  int j = m - 1, i = n;
+  while (j >= 0) {
+    int g = fb[j][i], h = pj[j][i];
+    if (g < 0) {
+      best.d = 1e18;
+      return best;
+    }
+    for (int x = h; x <= j; x++) {
+      best.g[x] = g;
+      best.k[x] = kk[x];
+    }
+    j = h - 1;
+    i = g - 1;
+  }
+  best.L = w.lv[min(best.g[m - 1], n)];
+  return best;
+}
+static void apply(VI &R, Wk &w, int q, const Ins &b) {
+  VI S;
+  S.reserve(R.size() + b.n);
+  int j = 0;
+  int n = R.size();
+  vector<int> lv, lg;
+  lv.reserve(n + b.n + 1);
+  lg.reserve(n + b.n + 1);
+  int open = 0;
+  for (int i = 0; i <= n; i++) {
+    while (j < b.n && b.g[j] == i) {
+      S.push_back(q * 16 + b.k[j]);
+      lv.push_back(w.lv[i]);
+      lg.push_back(w.lg[i] + open);
+      if (b.k[j] == 0)
+        open = 1;
+      if (b.k[j] == 15)
+        open = 0;
+      j++;
+    }
+    if (i < n)
+      S.push_back(R[i]);
+    lv.push_back(w.lv[i]);
+    lg.push_back(w.lg[i] + open);
+  }
+  R.swap(S);
+  w.lv.swap(lv);
+  w.lg.swap(lg);
+}
+// The wrapper generates world and bounds.txt in an isolated build directory.
+int main(int argc, char **argv) {
+  if (argc != 4)
+    return 1;
+  TARGET = stoi(argv[1]);
+  int iterations = stoi(argv[2]), seed = stoi(argv[3]);
+  if (TARGET < 2 || TARGET > 60 || iterations < 0)
+    return 1;
+  ifstream in("world");
+  string t;
+  int n;
+  vector<array<int, 2>> raw;
+  struct Rq {
+    int par, dis, unt, sta, ex;
+    vector<int> src;
+    vector<VI> g;
+  };
+  vector<Rq> rq;
+  while (in >> t) {
+    in.exceptions(ios::badbit | ios::failbit);
+    if (t == "SPEED") {
+      in >> SPD[0] >> SPD[1] >> SPLV >> GF;
+    } else if (t == "NODES") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        int a, z, f;
+        double x, y;
+        string k;
+        in >> a >> z >> x >> y >> k >> f;
+        N.push_back({z, x, y, f});
+      }
+    } else if (t == "EDGES") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        Ed e;
+        in >> e.a >> e.b >> e.c >> e.k;
+        E.push_back(e);
+      }
+    } else if (t == "ZONES") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        int z;
+        double x, y;
+        in >> z >> x >> y;
+        Z[z] = {x, y};
+      }
+    } else if (t == "INNS") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        int z;
+        double x, y;
+        in >> z >> x >> y;
+        inns.push_back(pt(z, x, y));
+      }
+    } else if (t == "HOME") {
+      int z;
+      double x, y;
+      in >> z >> x >> y;
+      homeP = pt(z, x, y);
+    } else if (t == "QUESTS") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        Qu q;
+        Rq r;
+        int gz, tz;
+        double gx, gy, tx, ty;
+        in >> q.id >> q.lvl >> q.ql >> q.minl >> q.maxl >> q.xp >> q.combat >>
+            q.maxuse >> q.ts >> gz >> gx >> gy >> tz >> tx >> ty >> r.ex >>
+            r.par >> r.dis >> r.unt >> r.sta;
+        q.gp = pt(gz, gx, gy);
+        q.tp = pt(tz, tx, ty);
+        int m;
+        in >> m;
+        if (m < 0 || m > 8 || q.id <= 0)
+          return 2;
+        for (int j = 0; j < m; j++) {
+          Ob o;
+          int z;
+          double x, y;
+          in >> z >> x >> y >> o.fights >> o.secs >> o.lo >> o.hi >> o.npc >>
+              o.item >> o.src;
+          if (o.lo < 0 || o.hi < o.lo || o.hi >= 70)
+            return 2;
+          o.p = pt(z, x, y);
+          r.src.push_back(o.src);
+          q.o.push_back(o);
+        }
+        int g;
+        in >> g;
+        for (int j = 0; j < g; j++) {
+          int l;
+          in >> l;
+          VI a(l);
+          for (int &y : a)
+            in >> y;
+          r.g.push_back(a);
+        }
+        q.excl = r.ex;
+        Q.push_back(q);
+        rq.push_back(r);
+        qi[q.id] = i;
+      }
+    } else if (t == "XPTABLE") {
+      for (int l = 1; l < 60; l++)
+        in >> XPN[l];
+    } else if (t == "WALKS") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        int z;
+        long a, b;
+        double k;
+        in >> z >> a >> b >> k;
+        W[z][((u64)a << 32) | (unsigned)b] = k;
+        hasW = true;
+      }
+    } else if (t == "ROUTE") {
+      in >> n;
+      for (int i = 0; i < n; i++) {
+        int a, b;
+        in >> a >> b;
+        raw.push_back({a, b});
+      }
+    } else
+      return 1;
+    in.exceptions(ios::goodbit);
+  }
+  if (Q.empty() || N.empty() || raw.empty())
+    return 2;
+  for (auto e : E)
+    if (e.a < 0 || e.b < 0 || e.a >= int(N.size()) || e.b >= int(N.size()))
+      return 2;
+  for (auto &z : W) {
+    unordered_map<int, int> seen;
+    for (auto &k : z.second) {
+      int a = (int)(k.first >> 32);
+      if (!seen.count(a)) {
+        seen[a] = 1;
+        ORG[z.first].push_back({a, (a / 10001) * Z[z.first].first / 10000,
+                                (a % 10001) * Z[z.first].second / 10000});
+      }
+    }
+  }
+  nQ = Q.size();
+  map<int, int> gm;
+  gid.assign(nQ, -1);
+  auto ix = [&](int id) {
+    auto it = qi.find(id);
+    return it == qi.end() ? -2 : it->second;
+  };
+  for (int i = 0; i < nQ; i++) {
+    Qu &q = Q[i];
+    Rq &r = rq[i];
+    q.parent = r.par < 0 ? -1 : ix(r.par);
+    q.dis = r.dis < 0 ? -1 : ix(r.dis);
+    q.until = r.unt < 0 ? -1 : ix(r.unt);
+    q.start = r.sta < 0 ? -1 : ix(r.sta);
+    for (size_t j = 0; j < q.o.size(); j++)
+      q.o[j].src = r.src[j] < 0 ? -1 : ix(r.src[j]);
+    for (auto &g : r.g) {
+      VI a;
+      for (int y : g)
+        a.push_back(ix(y));
+      q.pre.push_back(a);
+      for (int y : a)
+        if (y >= 0)
+          Q[y].kids.push_back(i);
+    }
+    if (r.ex >= 0) {
+      if (!gm.count(r.ex))
+        gm[r.ex] = nG++;
+      gid[i] = gm[r.ex];
+    }
+    if (q.parent >= 0)
+      Q[q.parent].kids.push_back(i);
+    if (q.start >= 0)
+      Q[q.start].kids.push_back(i);
+    for (auto &o : q.o)
+      if (o.src >= 0)
+        Q[o.src].kids.push_back(i);
+  }
+  for (int i = 0; i < nQ; i++) {
+    VI fr{i};
+    vector<char> seen(nQ, 0);
+    seen[i] = 1;
+    for (int h = 0; h < 6 && !fr.empty(); h++) {
+      VI nx;
+      for (int x : fr)
+        for (int k : Q[x].kids)
+          if (!seen[k]) {
+            seen[k] = 1;
+            nx.push_back(k);
+            Q[i].desc.push_back(k);
+          }
+      fr = nx;
+    }
+  }
+  shoff.assign(nQ, 0);
+  for (int i = 0; i < nQ; i++) {
+    shoff[i] = nSh;
+    nSh += Q[i].o.size();
+    if (Q[i].o.size() > 14)
+      fprintf(stderr, "quest %d has too many objectives\n", Q[i].id);
+  }
+  map<int, vector<pair<int, int>>> npc;
+  for (int i = 0; i < nQ; i++)
+    for (size_t j = 0; j < Q[i].o.size(); j++)
+      if (Q[i].o[j].npc > 0 && Q[i].o[j].fights > 0)
+        npc[Q[i].o[j].npc].push_back({i, (int)j});
+  for (auto &k : npc)
+    for (auto &a : k.second)
+      for (auto &b : k.second)
+        if (a != b) {
+          Ob &o = Q[a.first].o[a.second], &p = Q[b.first].o[b.second];
+          if (o.item <= 0 || o.item != p.item)
+            o.share.push_back(b);
+        }
+  for (auto &x : N)
+    if (x.fl)
+      fnP.push_back(pt(x.z, x.x, x.y));
+  for (int L = 1; L < 64; L++)
+    for (int m = 0; m < 70; m++)
+      KX[L][m] = killxp(L, m);
+  prep();
+
+  deadline.assign(nQ * 16, 60);
+  ifstream limits("bounds.txt");
+  int rqid, rstep, rlevel;
+  while (limits >> rqid >> rstep >> rlevel) {
+    int i = ix(rqid);
+    if (i < 0 || rstep < 0 || rstep >= 9)
+      return 2;
+    auto &q = Q[i];
+    int bound = q.maxuse;
+    if (q.xp <= 100) {
+      bound = 0;
+      while (bound < 10 && q.xp > min(100.0, XPN[bound + 1] * 0.01))
+        bound++;
+    }
+    deadline[i * 16 + rstep] = max(bound, rlevel);
+  }
+  VI R;
+  vector<bool> paid(nQ, false);
+  for (auto [id, k] : raw) {
+    int i = ix(id);
+    if (i < 0 || k < 0 || (k != 9 && k > int(Q[i].o.size())))
+      return 2;
+    if (k == 9)
+      paid[i] = true;
+    R.push_back(i * 16 + (k == 9 ? 15 : k));
+  }
+  Wk w, w2;
+  Ev e = eval(R, w, true);
+  if (e.T >= 1e11)
+    return 3;
+  int maxFights = e.fights;
+  for (size_t i = 0; i < R.size(); i++) {
+    if ((R[i] & 15) == 0 && triv(Q[R[i] >> 4], w.lv[i]))
+      Q[R[i] >> 4].exempt = w.lv[i];
+  }
+  NT = true;
+  mt19937 r(seed);
+  uniform_real_distribution<double> U(0, 1);
+  VI B = R, C = R, inR(nQ, 0);
+  double bT = e.T, cT = e.T;
+  int maxRuin = 22;
+  for (int iteration = 0; iteration < iterations; iteration++) {
+    double temp = 400 * pow(0.01, double(iteration) / iterations);
+    VI S = C;
+    w2.lv = w.lv;
+    w2.lg = w.lg;
+    w2.lv.resize(S.size() + 1, w.lv.empty() ? 1 : w.lv.back());
+    w2.lg.resize(S.size() + 1, 0);
+    fill(inR.begin(), inR.end(), 0);
+    for (int a : S)
+      if ((a >> 4) < nQ)
+        inR[a >> 4] = 1;
+    // ---- ruin: quests near a random action in time and space, or a random
+    // window
+    int m = S.size();
+    if (m < 3)
+      break;
+    vector<uint8_t> rem(nQ, 0);
+    VI rl;
+    int want = 1 + (int)(U(r) * U(r) * maxRuin);
+    double mode = U(r);
+    // Never recreate an unfinished quest as a paid one.
+    auto add = [&](int q) {
+      if (q < nQ && paid[q] && inR[q] && !rem[q]) {
+        rem[q] = 1;
+        rl.push_back(q);
+      }
+    };
+    int c0 = int(U(r) * m);
+    if (mode < 0.4) {
+      int len = 5 + (int)(U(r) * 60);
+      for (int i = c0; i < min(m, c0 + len) && (int)rl.size() < want; i++)
+        if (U(r) < 0.7)
+          add(S[i] >> 4);
+    } else if (mode < 0.8) {
+      int p = apt(S[c0]);
+      vector<pair<float, int>> d;
+      for (int i = 0; i < m; i++) {
+        if ((S[i] >> 4) >= nQ)
+          continue;
+        float x = TA[1][p * (size_t)nP + apt(S[i])];
+        if (x < 500)
+          d.push_back({x * (float)(0.5 + U(r)), S[i] >> 4});
+      }
+      sort(d.begin(), d.end());
+      for (auto &x : d) {
+        if ((int)rl.size() >= want)
+          break;
+        add(x.second);
+      }
+    } else if (mode < 0.9) {
+      for (int i = 0; i < want; i++)
+        add(S[(int)(U(r) * m)] >> 4);
+    } // scattered
+    else {
+      int z = P[apt(S[c0])].z;
+      for (int i = max(0, c0 - 80);
+           i < min(m, c0 + 80) && (int)rl.size() < want * 2; i++)
+        if ((S[i] >> 4) < nQ && P[apt(S[i])].z == z)
+          add(S[i] >> 4);
+    }
+    // dependants whose prerequisites vanish
+    for (size_t i = 0; i < rl.size(); i++)
+      for (int k : Q[rl[i]].kids)
+        if (inR[k] && !rem[k]) {
+          bool ok = true;
+          for (auto &g : Q[k].pre) {
+            bool o = false;
+            for (int x : g)
+              if (x >= 0 && inR[x] && !rem[x]) {
+                o = true;
+                break;
+              }
+            if (!o)
+              ok = false;
+          }
+          if (Q[k].parent >= 0 && rem[Q[k].parent])
+            ok = false;
+          if (Q[k].start >= 0 && rem[Q[k].start])
+            ok = false;
+          for (auto &o : Q[k].o)
+            if (o.src >= 0 && rem[o.src])
+              ok = false;
+          if (!ok)
+            add(k);
+        }
+    // rebuild arrays without removed quests
+    {
+      VI X;
+      vector<int> lv, lg;
+      int open = 0;
+      vector<uint8_t> op(nQ, 0);
+      for (int i = 0; i < m; i++) {
+        int q = S[i] >> 4;
+        if (q < nQ && rem[q]) {
+          if ((S[i] & 15) == 0) {
+            open++;
+            op[q] = 1;
+          }
+          if ((S[i] & 15) == 15 && op[q])
+            open--;
+          continue;
+        }
+        X.push_back(S[i]);
+        lv.push_back(w2.lv[i]);
+        lg.push_back(max(0, w2.lg[i] - open));
+      }
+      lv.push_back(w2.lv[m]);
+      lg.push_back(max(0, w2.lg[m] - open));
+      S.swap(X);
+      w2.lv.swap(lv);
+      w2.lg.swap(lg);
+    }
+    for (int q : rl)
+      inR[q] = 0;
+    // Reinsert only the removed chains. Rotate the ordering rule.
+    VI cand = rl;
+    double so = U(r);
+    if (so < 0.35)
+      shuffle(cand.begin(), cand.end(), r);
+    else if (so < 0.7)
+      sort(cand.begin(), cand.end(), [&](int a, int b) {
+        return Q[a].minl < Q[b].minl || (Q[a].minl == Q[b].minl && a < b);
+      });
+    else
+      sort(cand.begin(), cand.end(), [&](int a, int b) {
+        return estXp(a, Q[a].ql) / estWork(a) > estXp(b, Q[b].ql) / estWork(b);
+      });
+    vector<int> tpos(nQ, -1);
+    auto idx = [&] {
+      fill(tpos.begin(), tpos.end(), -1);
+      for (int i = 0; i < (int)S.size(); i++)
+        if ((S[i] >> 4) < nQ && (S[i] & 15) == 15)
+          tpos[S[i] >> 4] = i;
+    };
+    idx();
+    VI left;
+    for (int pass = 0; pass < 3; pass++) {
+      left.clear();
+      bool any = false;
+      for (int q : cand) {
+        if (inR[q])
+          continue;
+        Qu &u = Q[q];
+        int lo = 0;
+        bool ok = true;
+        for (auto &g : u.pre) {
+          int b = 1 << 30;
+          for (int x : g)
+            if (x >= 0 && tpos[x] >= 0)
+              b = min(b, tpos[x] + 1);
+          if (b == (1 << 30)) {
+            ok = false;
+            break;
+          }
+          lo = max(lo, b);
+        }
+        for (auto &o : u.o)
+          if (o.src != -1) {
+            if (o.src < 0 || tpos[o.src] < 0)
+              ok = false;
+            else
+              lo = max(lo, tpos[o.src] + 1);
+          }
+        if (gid[q] >= 0)
+          for (int a : S)
+            if ((a >> 4) < nQ && gid[a >> 4] == gid[q]) {
+              ok = false;
+              break;
+            }
+        if (!ok) {
+          left.push_back(q);
+          continue;
+        }
+        if (u.parent >= 0 ||
+            u.start >= 0) { // only inside the parent's open window
+          left.push_back(q);
+          continue;
+        }
+        Ins b = best(S, w2, q, lo, r);
+        if (b.d > 1e17) {
+          left.push_back(q);
+          continue;
+        }
+        apply(S, w2, q, b);
+        inR[q] = 1;
+        any = true;
+        idx();
+      }
+      cand = left;
+      if (!any || cand.empty())
+        break;
+    }
+    if (!left.empty() || S.size() != R.size())
+      continue;
+    Ev x = eval(S, w2, true, cT + 20 * temp + 20000);
+
+    if (x.fights > maxFights || x.T >= 1e11)
+      continue;
+    if (x.T < cT || U(r) < exp((cT - x.T) / temp)) {
+      C = S;
+      cT = x.T;
+      swap(w, w2);
+      if (cT < bT - 1e-6) {
+        bT = cT;
+        B = C;
+      }
+    }
+  }
+  auto writeOrder = [](const VI &order, string name) {
+    ofstream out(name);
+    out.exceptions(ios::badbit | ios::failbit);
+    // A repeated bind to the same home is a detour with no state change.
+    // Never encode one as a way to run down the cooldown.
+    int lastInn = -1;
+    for (int a : order) {
+      int q = a >> 4, k = a & 15;
+      if (q >= nQ) {
+        if (q == lastInn)
+          continue;
+        lastInn = q;
+        out << 0 << " " << -(q - nQ) - 1 << "\n";
+      } else
+        out << Q[q].id << " " << (k == 15 ? 9 : k) << "\n";
+    }
+  };
+  writeOrder(B, "sequence");
+  R = B;
+  e = eval(R, w, true);
+  // Compare a bind with its full downstream cooldown and approach cost.
+  double T = e.T;
+  int nb = 0;
+  while (nb < 32) {
+    double bt = T - 15;
+    VI bs;
+    string d;
+    int n = R.size();
+    for (int i = 1; i < n; i++) {
+      for (size_t k = 0; k < inns.size(); k++) {
+        float a = TA[1][apt(R[i - 1]) * (size_t)nP + inns[k]],
+              b = TA[1][inns[k] * (size_t)nP + apt(R[i])],
+              c = TA[1][apt(R[i - 1]) * (size_t)nP + apt(R[i])];
+        if (a + b - c > 90)
+          continue;
+        VI X = R;
+        X.insert(X.begin() + i, (int)(nQ + k) * 16);
+        Wk wx;
+        Ev y = eval(X, wx, false);
+        if (y.T < bt) {
+          bt = y.T;
+          bs = X;
+          d = "level " + to_string(w.lv[min(i, (int)w.lv.size() - 1)]) +
+              " zone " + to_string(P[inns[k]].z);
+        }
+      }
+    }
+    if (bs.empty())
+      break;
+    printf("  bind %d at %s saves %.0f s\n", ++nb, d.c_str(), T - bt);
+    R = bs;
+    T = bt;
+    e = eval(R, w, true);
+  }
+
+  writeOrder(R, "with_inns");
+  return 0;
+}

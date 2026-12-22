@@ -297,7 +297,8 @@ local middleCacheOrder = {}
 -- built and documented at transitReverseRides below) is
 -- declared here so both router cache clears can drop it.
 local reverseRideCache = setmetatable({}, { __mode = "k" })
-local MIDDLE_CACHE_MAX_SIGNATURES = 32
+-- Keep the active solo signature and two seats during a party transition.
+local MIDDLE_CACHE_MAX_SIGNATURES = 3
 
 local function middleCachePut(sig, entry)
   if middleCacheStore[sig] == nil then

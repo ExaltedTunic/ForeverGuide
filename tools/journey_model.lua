@@ -40,7 +40,7 @@ function Model.load()
   local fg = {}
   local files = {
     "Data/Tuning", "Core/Distance", "Core/Regions", "Core/State", "Core/TravelRouter",
-    "Core/Eligibility", "Core/Camps", "Core/Planner", "Core/Hysteresis",
+    "Core/Eligibility", "Core/Camps", "Core/Itinerary", "Core/Planner", "Core/Hysteresis",
     "Data/Live/Manifest", "Data/Live/Zones", "Core/Terrain", "Data/Live/Terrain", "Data/Live/Prereqs",
     "Data/Live/BridgeChains", "Data/Live/Dungeons", "Data/Live/TravelGraph",
     "Data/Live/Inns", "Data/Live/ItemSources",
@@ -49,6 +49,10 @@ function Model.load()
   for _, name in ipairs(files) do
     assert(loadfile("Addon/" .. name .. ".lua"))("ForeverGuide", fg)
   end
+  -- Older, locally generated worlds predate the optional advice file.
+  local advice, err = loadfile("Addon/Data/Live/Itinerary.lua")
+  if advice then advice("ForeverGuide", fg)
+  elseif not string.find(err, "cannot open", 1, true) then error(err) end
   fg.journeyBase = fg.Data
   return fg
 end
@@ -435,6 +439,13 @@ function Model.canApply(state, step)
   if step == nil then return false, "empty committed horizon" end
   if step.zoneId and (not step.x or not step.y) then
     return false, "manual destination has no simulated position"
+  end
+  if step.stepKind == "Bind" then
+    local inn = state.fg.Data.inns[step.targetName]
+    if not inn or step.zoneId ~= inn.zone_id or step.x ~= inn.x or step.y ~= inn.y then
+      return false, "unknown inn"
+    end
+    return true
   end
   local quest = state.fg.Data.quests[step.questId]
   if quest == nil then return false, "unknown quest" end

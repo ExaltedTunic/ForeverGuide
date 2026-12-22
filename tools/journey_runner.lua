@@ -67,7 +67,7 @@ local function run(fg, profile, target, observations, rate)
         ok = Model.canApply(state, step) and route ~= nil and route.reachable
         if ok then state.recoveries[#state.recoveries + 1] = event end
       end
-      if ok and audit then audit.record(state, runtime.init, step, route, rows, Model.canApply) end
+      if ok and audit and step.stepKind ~= "Bind" then audit.record(state, runtime.init, step, route, rows, Model.canApply) end
       if ok then ok = Model.applyTravel(state, route) end
       if not ok then
         local event = atStall(state, runtime, step, why or "published travel could not execute")
@@ -77,8 +77,22 @@ local function run(fg, profile, target, observations, rate)
         end
       else
         state.player.zoneId, state.player.x, state.player.y = step.zoneId, step.x, step.y
-        assert(Model.applyQuestAction(state, step))
-        Metrics.sample(state)
+        local cursor = runtime.init.committedHorizon.itinerary
+        if cursor then
+          state.itinerary = state.itinerary or {actions=0, binds={}, repairs=0}
+          local seen = state.itinerary
+          if cursor.index ~= cursor.selected then seen.repairs = seen.repairs + 1 end
+          if step.stepKind ~= "Bind" then seen.actions = seen.actions + 1 end
+        end
+        if step.stepKind == "Bind" then
+          local binds = state.itinerary.binds
+          binds[#binds+1] = {name=step.targetName, index=#state.actions, seconds=5}
+          state.home = {name=step.targetName, zoneId=step.zoneId, x=step.x, y=step.y}
+          state.now = state.now + 5
+        else
+          assert(Model.applyQuestAction(state, step))
+          Metrics.sample(state)
+        end
       end
     end
   end
@@ -87,6 +101,7 @@ local function run(fg, profile, target, observations, rate)
   end
   local report = Metrics.summarize(state, profile, target, stall)
   report.terrain = state.terrainMeter
+  report.itinerary = state.itinerary
   if audit and not stall then report.audit = audit.finish(state, rows) end
   return report
 end

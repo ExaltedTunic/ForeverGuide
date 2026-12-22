@@ -569,6 +569,7 @@ end
 -- objective's own item text when the log carries it.
 local function actionHeadline(step, objective, target, snapshot)
   local kind = step.stepKind
+  if kind == "Bind" then return "Set your hearth at " .. step.targetName end
   local tool = objective and objective.use_item_name
   if tool ~= nil then
     return "Use " .. tool .. " on " .. target

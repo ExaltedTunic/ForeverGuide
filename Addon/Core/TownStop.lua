@@ -664,7 +664,7 @@ function TownStop.BuildModelUncached(snapshot, service, data, tuning, horizon)
       add("inn", string.format(
         "Bind: this inn is %s, and you are already bound here.",
         innName))
-    else
+    elseif not (horizon and horizon.itinerary) then
       local emittedSmart = false
       if type(horizon) == "table" and type(data.inns) == "table" then
         local rawInn = data.inns[innName]

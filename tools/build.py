@@ -41,7 +41,11 @@ def main():
     parser.add_argument("--terrain-depth", type=int, choices=range(1,9), default=4,
                         help="number of following stops to measure in both directions")
     parser.add_argument("--terrain-workers", type=int, default=2)
+    parser.add_argument("--optimize-route", choices=["NightElfHunter", "NightElfDruid", "OrcHunter"],
+                        help="build and validate solo trip advice using Lua 5.1 and a C++17 compiler")
     args = parser.parse_args()
+    if args.optimize_route and not (args.navigation_dir or args.download_navigation):
+        parser.error("route optimization requires a terrain build")
     if args.terrain_journey and not (args.navigation_dir or args.download_navigation):
         parser.error("terrain journeys require navigation")
     if (args.navigation_dir or args.download_navigation) and not (
@@ -93,6 +97,8 @@ def main():
         run("terrain.py", *nav_args, "--terrain-workers", str(args.terrain_workers),
             "--terrain-depth", str(args.terrain_depth), "--terrain-faction", args.terrain_faction, "--terrain-zones", args.terrain_zones)
         print("Local navigation addons ready at build/ForeverGuide_Nav.zip")
+    if args.optimize_route:
+        run("itinerary.py", "--character", args.optimize_route)
     with tempfile.TemporaryDirectory(dir=build) as stage:
         pack = Path(stage) / OUTPUT.name
         run("build_pack.py", "--out", pack)

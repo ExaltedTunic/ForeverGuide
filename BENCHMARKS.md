@@ -612,3 +612,58 @@ CP-SAT solved every bounded window to optimality under the local constraints. Th
 The six reduced scenarios in `tools/test_trip_gaps.lua` selected different first actions between versions. In a local Lua 5.1 timing sample, the two chain checks raised median planning CPU time from 13.6 to 18.2 ms and 10.8 to 17.5 ms. Each measurement used 40 calls to `Planner.Plan` with a fresh snapshot copy and prebuilt frontier after one warm-up. These are synthetic cases outside the client.
 
 Use the strict solo, camp and audit commands in the reproduction sections above. Run `tools/compare_trips.lua` with the local reference projection and the two extended quest-only reports. All Lua suites passed, including 121 trip checks on both sets of inputs and 149 progression checks. All 21 Python tests passed. Both installation archives were verified against the replay inputs.
+
+## 0.5.0 solo itinerary
+
+The fastest validated extended order saved **7h 35m 47s through 41** and **11h 14m 59s through 60** against 0.4.6 (`8f65203`). All runs here are simulations. The reference comparison covers only shared quest work through 41.
+
+### How the runs differ
+
+The optimizer takes the control's exact quest actions through 41, searches for better trips, then tests inn changes against the remaining route. It cannot introduce quests or grinding. The addon selects a single verified step from the advice, prices the current route and commits through Init. When the expected step is blocked, the planner can inspect up to 24 rows and price up to four alternatives. A failed repair returns control to the regular planner. The live addon never runs the C++ search.
+
+The extended release uses the best saved order from the review experiments. The repeatable build uses 65,000 iterations and seed 9 with the same extended data. They are different candidates. The public build uses the repeatable search on its own quest and terrain data. The reference order is excluded from all three searches.
+
+### Solo Night Elf Hunter through 41
+
+Classic combat, no camps, no recovery and no coverage XP. All three accepted orders reproduced every proposed quest action through the live planner and published travel route, with zero repairs. For every suggested bind the model travels to the inn and charges five seconds. It learns nearby flight paths within 200 yards and pays for that movement. In-game players can decline a bind or miss a flight. Unconfirmed NPC requirements remain manual checks. The simulation assumes the pickups succeed.
+
+| Inputs and order | Elapsed | Travel | Quest zone changes | Travel transitions | Turn-ins | Quest fights | Mean log | Peak | Binds | Hearths |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.6 | 52:19:40 | 32:35:41 | 84 | 139 | 533 | 2,624 | 2.41 | 12 | 0 | 7 |
+| Extended release | 44:43:53 | 24:59:19 | 81 | 127 | 533 | 2,623 | 7.55 | 17 | 11 | 19 |
+| Extended repeatable | 45:24:08 | 25:39:34 | 77 | 127 | 533 | 2,624 | 7.18 | 17 | 7 | 18 |
+| Public 0.4.6 | 55:18:12 | 36:42:54 | 94 | 181 | 522 | 2,466 | 1.98 | 9 | 0 | 9 |
+| Public repeatable | 45:34:48 | 26:58:50 | 89 | 146 | 522 | 2,466 | 7.15 | 17 | 8 | 24 |
+
+### Continuation to 60
+
+From 41 the ordinary planner takes over with the accumulated XP, bindings, cooldown, position and learned flights. With camps disabled the extended release **stalled at level 48**, at 42,355 / 135,100 XP after 885 turn-ins. The log was empty. Of 40 offers, 18 exceeded the pickup bound, 13 lacked coordinates and nine were optional or unconfirmed library work. The following separate comparisons use the existing optional 60 seconds per camp fight on both sides. This setting stays off by default in the game.
+
+| Inputs and order | Elapsed | Travel | Quest zone changes | Travel transitions | Turn-ins | Quest fights | Camp fights | Camp visits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.6 | 149:13:10 | 78:19:00 | 238 | 550 | 978 | 4,303 | 2,205 | 6 |
+| Extended release | 137:58:11 | 67:27:34 | 242 | 537 | 958 | 4,469 | 2,140 | 7 |
+| Extended repeatable | 138:34:15 | 67:56:38 | 237 | 536 | 958 | 4,470 | 2,147 | 7 |
+| Public 0.4.6 | 150:45:47 | 79:11:16 | 235 | 545 | 951 | 4,105 | 2,331 | 6 |
+| Public repeatable | 139:34:30 | 70:02:15 | 236 | 552 | 941 | 4,235 | 2,174 | 7 |
+
+The fastest extended run had four more changes between consecutive quest zones and 13 fewer travel transitions. It used 65 fewer camp fights across one more camp visit. Different later quests added 166 quest fights, increasing total fights by 101. An earlier public order reached 41 in 44:56:59 but required 2,362 camp fights by 60, so it failed the release gate.
+
+### Matched RestedXP comparison
+
+The extended comparison prices 980 actions on 305 shared complete quests at level 40 with all compatible flights, no hearth and no risk premium. It excludes the time saved by hearth changes. The same frozen terrain table as 0.4.6 gives the historical comparison. A second table covers more of the candidate walks. The public comparison uses its own matching world and a smaller intersection.
+
+| Evaluation | RestedXP | 0.4.6 | 0.5.0 | Gap before | Gap after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen, extended release | 24:25:44 | 28:27:35 | 26:49:50 | 16.50% | 9.83% |
+| Wider, extended release | 24:27:50 | 28:17:03 | 26:50:32 | 15.62% | 9.72% |
+| Frozen, extended repeatable | 24:25:44 | 28:27:35 | 26:57:17 | 16.50% | 10.34% |
+| Public repeatable, 298 quests and 957 actions | 23:53:29 | 30:16:54 | 27:39:56 | 26.75% | 15.80% |
+
+On frozen shared work, the release still costs 2h 24m 06s more than RestedXP and changes quest zones 55 times versus 43. Removing unshared actions changes which locations are adjacent. Those counts cannot be compared directly to the full journeys. No matched live or level 60 RestedXP result is available.
+
+### Reproduction and checks
+
+Use the [solo build instructions](README.md#build-a-solo-itinerary). The extended and public walking tables are `389fb0b45fc8e6ae` and `d416850fbd81891f`. For the comparison, run `tools/compare_trips.lua` on locally held reference, control and candidate reports in a matching world. The frozen and wider evaluation tables are `4684a75631d34c03` and `df959578520cedcd`. Only aggregates are published.
+
+The router retains three graph signatures. On the unchanged extended control through 41, the matched post-collection Lua heap fell from 224.1 to 72.6 MiB with identical journey output. Peak memory in the game remains unmeasured. With Hunter advice loaded, the Night Elf Druid and Orc Hunter fallback reports matched 0.4.6 exactly through 15. A separate Druid search through 15 passed the build checks and improved 7:49:54 to 6:09:04 on 99 turn-ins. No duo time was inferred from these runs.

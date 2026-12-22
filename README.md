@@ -34,6 +34,27 @@ Extract **both** `build/ForeverGuide.zip` and `build/ForeverGuide_Nav.zip` into 
 
 The planner compares distant offers on a common estimate so patchy map coverage cannot systematically favor unmeasured hubs. It uses directed terrain prices to compare local quest sequences, camp approaches and the walks connecting transport stops. The arrow follows bends in the current walk and can recalculate after a deviation. It keeps the quest target and committed transport itinerary intact. Missing maps, unreachable points and unknown paths keep the normal estimate or direct arrow. The client never moves your character automatically.
 
+### Build a solo itinerary
+
+With a terrain build and a C++17 compiler, you can search for a faster order of the same quest work. The compiler and simulator run on your computer. The game only loads the resulting Lua advice. The standard build without this option still uses the adaptive planner.
+
+```sh
+python3 tools/build.py --download-travel --download-crossings --download-navigation --terrain-journey build/seed.json --optimize-route NightElfHunter
+```
+
+For an existing terrain build, run the two commands below. Set `LUA` and `CXX` to the Lua 5.1 and C++17 executables if needed. Allow time for two strict runs to 41, two to 60 and the search.
+
+```sh
+python3 tools/itinerary.py --character NightElfHunter
+python3 tools/build_pack.py --out build/ForeverGuide.zip
+```
+
+One build carries one character profile. The optimizer can also try `NightElfDruid` or `OrcHunter`. For the latter, build Horde terrain. A search can fail its release checks, including if the character cannot reach the benchmark target. Successful orders and reports go in `build/itinerary/<character>/`. Use `--order PATH` with `tools/itinerary.py` to revalidate a saved order on the same data. Use `--no-binds` for a new search without inn changes. Generated tables and orders stay local.
+
+On a matching solo character, the guide checks each action against your live quest state. It can repair a missed stop, skip completed work or hand control back to the normal planner. It saves progress per character. An existing character needs a matching held quest in the current zone to join mid-run. Pins, groups, dungeon plans, other profiles and levels 41–60 use the ordinary planner.
+
+Use `/fg itinerary off` or `/fg itinerary on` to switch modes. When the guide recommends an inn, talk to the innkeeper and confirm the change yourself. Use Skip or `/fg itinerary skip` to keep your current home. The guide waits for an observed change and never casts or binds for you. No camp setting is changed.
+
 ### Quest sequencing
 
 On terrain builds, the planner compares complete local quest trips. It uses exact ordering for two or three eligible jobs and bounded beam search for four through six. A protected group can only promote unfinished work already in that group. The planner keeps pins, committed leads and level-up hand-ins ahead of this comparison.
@@ -90,6 +111,8 @@ From the project root, run these commands after building. Lua checks require Lua
 python3 tools/build_pack.py --check build/ForeverGuide.zip
 python3 -m unittest discover -s tools
 lua tools/test_smoke.lua
+lua tools/test_itinerary.lua
+lua tools/test_itinerary_runtime.lua
 lua tools/test_faction_stops.lua
 lua tools/test_journey_inputs.lua
 ```

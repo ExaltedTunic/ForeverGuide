@@ -20926,6 +20926,33 @@ function Planner.Plan(snapshot, frontier, data, tuning)
     prepared.pinnedSet, prepared.player, prepared.prereqs,
     prepared.quests, prepared.travel, prepared.tuningVersion
 
+  if FG.Itinerary and snapshot.itinerary then
+    local choice = FG.Itinerary.Select(prepared, tuning, lifecycleClass, objectiveComplete, stepKindFor)
+    if choice then
+      local step = choice.step
+      for _, pending in ipairs(frontier.unresolved or {}) do
+        if pending.questId == step.questId then
+          step.unconfirmed = true
+          step.why = "Confirm this pickup with the giver. Skip if it is unavailable."
+          break
+        end
+      end
+      local h = {
+        version=1, dataVersion=dataVersion, tuningVersion=tuningVersion,
+        stateVersion=snapshot.stateVersion or 0, generatedAt=snapshot.timeSeconds or 0,
+        plannedLevel=player.level, plannedOrigin={player.zoneId, player.x, player.y},
+        plannedFactsSig=snapshotMaterialFactsSig(snapshot),
+        plannedTravelSig=snapshotTravelSig(snapshot, tuning),
+        plannedHearthAnchorSig=snapshotHearthAnchorSig(snapshot),
+        currentStep=step, nextSteps={}, why=step.why, excluded={}, cleanupCandidates={},
+        fpDetour=FG.Itinerary.Flight(prepared, tuning, flightNodesInZone(travel.nodes, player.zoneId)),
+        itinerary={key=choice.key, index=choice.index, selected=choice.selected},
+      }
+      h.planHash = Planner.HashHorizon(h)
+      return h
+    end
+  end
+
   ctx.outingFrontier = frontier
   local factBuild = buildFacts(Eligibility, bridgeValues,
     ctx, data, effLevel, flightPaths, from, frontier,

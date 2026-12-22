@@ -1185,6 +1185,12 @@ local function commitCandidate(candidate, now, switchKind)
       pricedSnap.completedGeneration
   end
   Init.committedHorizon = candidate
+  if candidate.itinerary then
+    local cursor = candidate.itinerary
+    local old = ForeverGuideCharDB.itinerary or {}
+    ForeverGuideCharDB.itinerary = {key=cursor.key, index=cursor.index,
+      skip=old.key == cursor.key and old.skip or nil}
+  end
   Init.challengerHash = nil
   Init.challengerFirstSeenAt = nil
   Init.challengerStepKey = nil
@@ -2186,6 +2192,12 @@ local function recomputeInner(forceHard)
   -- arguments, corrective pass 9 V3, for the regional-history
   -- fold; the threading here is unchanged.)
   snap.committedHorizon = Init.committedHorizon
+  if FG.RoutePlan and not ForeverGuideCharDB.itineraryOff and not snap.partner
+      and (not session or session.status == "solo")
+      and FG.ApiCompat.GetGroupMemberCount and FG.ApiCompat.GetGroupMemberCount() == 0
+      and not FG.ApiCompat.IsInDungeonInstance() then
+    snap.itinerary = ForeverGuideCharDB.itinerary or {}
+  end
   if Init.campSeconds and not snap.partner and (not session or session.status == "solo")
       and FG.ApiCompat.GetGroupMemberCount and FG.ApiCompat.GetGroupMemberCount() == 0
       and not (FG.ApiCompat.IsPlayerDeadOrGhost and FG.ApiCompat.IsPlayerDeadOrGhost())
@@ -2824,7 +2836,9 @@ local function recomputeInner(forceHard)
     -- to a known zone commits directly below. Steady state is
     -- untouched: once a horizon exists, a transient bogus read
     -- cannot strand an already-guided player.
-  elseif Init.committedHorizon == nil or forceCommit then
+  elseif Init.committedHorizon == nil or forceCommit
+      or (Init.committedHorizon.itinerary and Init.committedHorizon.currentStep.stepKind == "Bind"
+        and (not candidate.itinerary or candidate.itinerary.selected ~= Init.committedHorizon.itinerary.selected)) then
     requestCommit(candidate, now, nil)
     Init.pendingProposal = nil
     committed = true
@@ -3654,6 +3668,14 @@ end
 
 function Init.ToggleSkip(qid)
   ensureSavedVars()
+  if qid == 0 then
+    local h = Init.committedHorizon
+    if h and h.itinerary and h.currentStep.stepKind == "Bind" then
+      ForeverGuideCharDB.itinerary = {key=h.itinerary.key, index=h.itinerary.index, skip=h.itinerary.selected}
+      Init.Recompute(true)
+    end
+    return
+  end
   recordUndo(ForeverGuideCharDB.skippedStops[qid]
     and "unskip" or "skip", qid)
   if ForeverGuideCharDB.skippedStops[qid] then
@@ -4691,6 +4713,15 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
     if FG.Viewer and FG.Viewer.SetShown then FG.Viewer.SetShown(true) end
   elseif cmd == "hide" then
     if FG.Viewer and FG.Viewer.SetShown then FG.Viewer.SetShown(false) end
+  elseif cmd == "itinerary" then
+    ensureSavedVars()
+    if arg == "skip" then Init.ToggleSkip(0) return end
+    if arg == "on" or arg == "off" then
+      ForeverGuideCharDB.itineraryOff = arg == "off"
+      Init.Recompute(true)
+    end
+    printMsg(not FG.RoutePlan and "No itinerary in this build."
+      or (ForeverGuideCharDB.itineraryOff and "Itinerary disabled." or "Itinerary enabled for matching solo runs."))
   elseif cmd == "camps" then
     local seconds = tonumber(arg)
     if arg == "off" then
