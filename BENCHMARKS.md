@@ -332,3 +332,93 @@ python3 tools/route_trials.py --control-root ../previous --case 41 build/hunter.
 For `build/camps.json` use the same character and combat model with `"campSeconds":60` added. Keep any extra observations identical on both sides. Multiple `--grid` flags search their Cartesian product, capped at 64 configurations. Use `visitBeamWidth`, `visitBeamSavings`, `zoneVisitSavings`, `visitBatchBonusFraction`, `liveZoneStayBonusFraction` or `outingFieldMinSavingsSeconds`. The Lua runner validates bounds. A fresh process applies each configuration in memory.
 
 The runner rejects stalls, recovery or coverage runs, slower times to target and increases in camp kills or camp work seconds on any training case. It minimizes the sum of time ratios with deterministic ties. Only the winner is checked against any holdout cases. A failed holdout or an empty feasible set returns a nonzero exit code. Inspect `results.json`, the logs and the raw reports for tradeoffs in travel, transitions, quest fights and computation time. Settings never write themselves into the addon.
+
+## ForeverGuide 0.4.3 visit search
+
+The release compares two changes separately. Expanded terrain gives the planner more directed walks. Quest sequencing changes which of those walks the player takes. The terrain control uses the 0.4.2 planner at `6847adc` with the expanded walks. Compare that row with 0.4.3 to isolate sequencing. Compare the two package rows for the end-to-end change.
+
+The strict runs start from a fresh Night Elf Hunter with Classic combat, 1× XP, no rested bonus, no professions, no assumed quest starters and no riding. All runs use the published 1–60 benchmark XP curve. Runs to level 41 disable camps. Runs to level 60 allow camps at 60 seconds per kill. Level-up times are measured on the action clock, excluding any work after reaching the requested level. For each input, all actions through level 41 matched the start of the run to level 60. All completed without recovery or coverage fill. The extended world includes additional local inputs that remain outside this repository.
+
+### Terrain and live choices
+
+The pinned engine, quest and map revisions are unchanged. Each terrain table uses two strict Alliance Hunter seed journeys from its own world, including 0.4.2. The default six-area selection and four-stop search retained every old query. Actual measured coverage depends on the chosen route. A missing surface or endpoint still uses the ordinary estimate.
+
+| World | Previous directed walks | Expanded directed walks | Expanded terrain ID |
+| --- | ---: | ---: | --- |
+| Extended | 9,957 / 11,642 | 17,004 / 19,108 | `389fb0b45fc8e6ae` |
+| Public | 10,022 / 11,690 | 15,770 / 17,736 | `d416850fbd81891f` |
+
+Previously, the local search gave up when it found a fourth job. For four to six jobs the new search keeps up to eight candidate sequences at each stop, with a hard limit of six jobs and sixteen actions. It compares the default first action with a different first action using the same final location. Waiting rewards, pins, partner planning and current commitments retain their existing protections. A projected route contributes only its first executable action. The beam can miss a better ordering.
+
+When preparing for a long trip with a trusted empty log, the solo Alliance Hunter profile can compare up to eight complete quests from twelve offers, including up to four future offers. It checks both ends of the approach, preserves a destination chain opener and pays the cost of continuing to the original giver. The forecast uses the observed first XP bar. For up to three levels ahead it scales later bars by the squared ratio of consecutive levels. It counts estimated objective work, combat XP and decayed hand-in XP. The model cannot guarantee that a projected offer will become available. It does not assume that an unearned prerequisite has been completed. Both journey builds use live quest eligibility at each new step.
+
+During testing the unrestricted arrival comparison delayed Encroaching Wildlife in the Swamp of Sorrows. Its follow-up then missed the earlier field trip. Reserving the chain opener avoids that ordering. A separate Riverglades case split multi-objective work for an estimated 46 seconds. The protected comparison now requires the full field-trip margin when advancing a job with multiple unfinished stops before its reward.
+
+### Parameter search
+
+On a development revision the public training run to level 25 took 78,947.82 seconds with a 45-second minimum saving and 78,443.54 with a 60-second minimum. The runner selected 60. The independent run to level 41 took 211,744.70 seconds against the control's 205,866.30. The gate returned failure. The release retains the 45-second default with the separate multi-objective safeguard above. The short training result alone would have selected the slower policy.
+
+### Reading the results
+
+All times are modeled hours, minutes and seconds. Zone changes count consecutive quest visits in different zones. Transitions include intermediate travel zones. A → B → A counts immediate returns between quest visits. Turn-ins count completed quests. Priced walks count terrain hits over requests. The extended data version is `0.1.0+build.d1eecbb675f9` and the public one is `0.1.0+build.8fb6256c2e6f`. Use the two strict profiles in the reproduction instructions above with the same XP rules.
+
+### Level 1 to 41
+
+| Profile | To target | Travel | Zone changes | Transitions | A → B → A | Turn-ins | Quest kills | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.2 | 53:32:39 | 34:03:32 | 83 | 140 | 22 | 537 | 2591 | 0 | 1035 / 1422 |
+| Extended control | 54:54:02 | 35:51:29 | 93 | 181 | 29 | 525 | 2517 | 0 | 1233 / 1428 |
+| Extended 0.4.3 | 53:31:43 | 33:47:44 | 84 | 141 | 22 | 533 | 2624 | 0 | 1256 / 1431 |
+| Public 0.4.2 | 57:14:39 | 37:48:16 | 99 | 168 | 28 | 549 | 2559 | 0 | 1227 / 1495 |
+| Public control | 57:11:06 | 37:44:43 | 99 | 166 | 28 | 549 | 2559 | 0 | 1347 / 1487 |
+| Public 0.4.3 | 55:48:51 | 37:13:33 | 94 | 181 | 26 | 522 | 2466 | 0 | 1152 / 1437 |
+
+Extended time saved against the previous package was 0:00:56. On the same expanded terrain the planner saved 1:22:19.
+Public time saved against the previous package was 1:25:48. On the same expanded terrain the planner saved 1:22:15.
+
+The extended route saved 15m 48s of travel. Added quest work consumed 14m 52s, including 33 more quest fights. The 56-second net change is smaller than the model uncertainty. Mean log occupancy fell from 2.40 to 2.31. In one Duskwood visit, the new order finished both kill objectives of 81731 before turning in 81737. The previous order returned 81737 first.
+
+Public mean log occupancy rose from 1.86 to 1.94. Quest-zone changes fell by five. Counting intermediate zones, total transitions rose by 13. The new public route reached level 10 around 24 minutes later and pulled ahead by level 15.
+
+### Level 1 to 60
+
+| Profile | To target | Travel | Zone changes | Transitions | A → B → A | Turn-ins | Quest kills | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.2 | 150:45:53 | 80:06:35 | 237 | 557 | 58 | 982 | 4270 | 2205 | 1992 / 2790 |
+| Extended control | 154:25:29 | 81:27:17 | 248 | 592 | 63 | 952 | 4158 | 2398 | 2312 / 2773 |
+| Extended 0.4.3 | 150:25:13 | 79:31:03 | 238 | 552 | 58 | 978 | 4303 | 2205 | 2360 / 2805 |
+| Public 0.4.2 | 155:42:54 | 82:20:33 | 241 | 556 | 66 | 965 | 4192 | 2398 | 2211 / 2807 |
+| Public control | 155:50:10 | 82:27:49 | 241 | 555 | 66 | 965 | 4192 | 2398 | 2428 / 2793 |
+| Public 0.4.3 | 151:16:26 | 79:41:55 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2149 / 2725 |
+
+Extended time saved against the previous package was 0:20:40. On the same expanded terrain the planner saved 4:00:17.
+Public time saved against the previous package was 4:26:28. On the same expanded terrain the planner saved 4:33:44.
+
+Through level 60, camp kills stayed constant on extended inputs and fell by 67 on public inputs. Compared with 0.4.2 the extended route had one more quest-zone change and five fewer total transitions. The public route had six fewer quest-zone changes and eleven fewer transitions.
+
+### Matched quest ordering through level 41
+
+These numbers isolate ordering on **303 complete quests and 973 actions** shared by RestedXP and both ForeverGuide versions. The 0.4.2 report used a different set of 287 quests. Compare each pair within a row. Unmatched work is excluded. The simulator reprices all orders with the same level-40 access, all compatible flights, no hearth, no risk surcharge and a common quest work model. This test cannot establish time to level or a live speed advantage.
+
+| Model | Complete quests | Reference | 0.4.2 | 0.4.3 | Gap before | Gap after | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen | 303 | 24:13:34 | 29:05:54 | 28:48:10 | 20.11% | 18.89% | 0:17:44 |
+| Extended coverage | 303 | 24:12:53 | 28:53:04 | 28:38:21 | 19.28% | 18.27% | 0:14:43 |
+
+Frozen evaluation table `4684a75631d34c03` shows 11m 52s saved within zones and 5m 52s between zones, leaving a 4h 34m 36s deficit. Matched quest-zone changes were 43 for the reference, 48 for 0.4.2 and 49 for 0.4.3. Wetlands gained 6m 43s. Stranglethorn Vale remained 51m 08s behind the reference. The second evaluation measured 1,652 of 1,850 requested walks across all three orders on table `d63b5bc2f59ab850`. The remaining legs use ordinary estimates. Neither evaluation table is used for live planning.
+
+### Inspection of the extended level 41 journeys
+
+| Version | Prior pickup opportunities | Suspect returns | Unused offers | Windows | Shorter orders | Walking potential |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.4.2 | 55 | 5 | 72 | 249 | 88 | 1:03:43 |
+| Expanded terrain control | 53 | 3 | 67 | 238 | 89 | 1:21:35 |
+| 0.4.3 | 54 | 4 | 70 | 240 | 92 | 0:53:07 |
+
+The controls use recorded departure snapshots with the pickup level and profession filters applied after collection. The candidate records them directly. A prior pickup opportunity indicates a later accept that was available earlier with room in the log. A suspect return is a lead for review. Neither count proves the trip was avoidable.
+
+OR-Tools 9.14.6206 found an optimum in each of the 240 candidate windows under the local constraints. The 53m 07s is potential walking time in 92 windows. Each window preserves the endpoint, quest action precedence and slot limits. Reordering can change the subsequent live frontier, so these savings cannot be added to the measured gains.
+
+### Verification
+
+The release passed 149 progression checks, 75 trip checks, 27 field checks, 32 local-return checks and 21 Python tests including CP-SAT. Camp, faction, observation, navigation, terrain, audit, smoke and package checks also passed. Both install archives were checked against the simulated files, ignoring generated timestamps and excluding the test adapter. There is no equivalent duo replay or live timing sample.
