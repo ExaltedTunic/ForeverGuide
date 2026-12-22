@@ -422,3 +422,58 @@ OR-Tools 9.14.6206 found an optimum in each of the 240 candidate windows under t
 ### Verification
 
 The release passed 149 progression checks, 75 trip checks, 27 field checks, 32 local-return checks and 21 Python tests including CP-SAT. Camp, faction, observation, navigation, terrain, audit, smoke and package checks also passed. Both install archives were checked against the simulated files, ignoring generated timestamps and excluding the test adapter. There is no equivalent duo replay or live timing sample.
+
+## ForeverGuide 0.4.4 local trip results
+
+The control is 0.4.3 at `65505e5`. Both versions used the same world revisions and directed walk tables in each pair. Extended inputs used `389fb0b45fc8e6ae`. Public inputs used `d416850fbd81891f`. Each strict replay starts a solo Night Elf Hunter with Classic combat, 1× XP, the benchmark XP curve, no rested bonus, no riding and no assumed starters. The level 41 runs have camps disabled. The level 60 runs allow the existing camps at 60 seconds per kill. The new level 60 runs reproduced every action of the corresponding quest-only journey through 41. All runs reached their targets without recovery or coverage fill.
+
+### Complete journeys
+
+| Inputs | Version | Time to 41 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.3 | 53:31:43 | 33:47:44 | 84 | 141 | 22 | 533 | 2624 | 0 | 1256 / 1431 |
+| Extended | 0.4.4 | 53:11:20 | 33:27:21 | 84 | 137 | 22 | 533 | 2624 | 0 | 1255 / 1428 |
+| Public | 0.4.3 | 55:48:51 | 37:13:33 | 94 | 181 | 26 | 522 | 2466 | 0 | 1152 / 1437 |
+| Public | 0.4.4 | 55:42:30 | 37:07:12 | 94 | 181 | 26 | 522 | 2466 | 0 | 1152 / 1438 |
+
+| Inputs | Version | Time to 60 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.3 | 150:25:13 | 79:31:03 | 238 | 552 | 58 | 978 | 4303 | 2205 | 2360 / 2805 |
+| Extended | 0.4.4 | 150:04:49 | 79:10:39 | 238 | 548 | 58 | 978 | 4303 | 2205 | 2359 / 2802 |
+| Public | 0.4.3 | 151:16:26 | 79:41:55 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2149 / 2725 |
+| Public | 0.4.4 | 151:10:05 | 79:35:34 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2149 / 2726 |
+
+Quest-zone changes count successive visits to different quest zones. All transitions include intermediate zones. A → B → A counts immediate returns. Priced walks show directed terrain hits divided by requests. Changes in total time are measured from unrounded target clocks. The solo 1–41 gains were 20m 23s on extended inputs and 6m 21s on public inputs. The same gains held through level 60. Each pair had identical counts for every quest, action kind, objective index and map position. The extended run used one fewer flight and four fewer transitions. All measured savings came from travel. The new order changed the level of a few fights, reducing extended kill XP by 12. Camp work and quest fight counts were unchanged.
+
+### Decisions behind the savings
+
+- In Stranglethorn at level 34, a return to Booty Bay for several rewards used to leave an interaction a few seconds away unfinished. The planner now finishes nearby hand-offs before departure. When a held delivery ends near the distant rewards, it can compare two complete collection loops now against returning from town for both. It charges the old rewards' age credit, includes the exit and checks the next action against the live log. Quests 330 and 331 finished locally, followed by 188 and 97420 before the trip south. The extended run saved 14m 40.5s and rejoined the old route after action 1304.
+- In Wetlands at level 21, picking up 276 before collecting for 484 removed the trip from the field to the giver and back. The extended run saved 3m 35.7s. At level 25 in the public run, collecting 464 and 98072 on one outing saved 6m 20.9s by level 27. Earlier pickup checks require headroom, eligible objectives and a priced detour. A wider test also advanced a Desolace pickup before another delivery displaced its field work. That cost about 205 seconds. The release limits these insertions to the selected terrain route or a single held field job with a local message.
+- In Duskwood at level 24, repeated rewards at the same point consumed search slots. The planner can now price that endpoint once and compare finishing the remaining fields with visiting town first. The extended run saved 2m 07.0s by level 26. Individual rewards still require real quest completion. The common endpoint search excludes level-earning hand-ins.
+
+The new pickup and two-loop comparisons use the existing solo Alliance Hunter pricing profile through level 40. The nearby hand-off and shared reward checks also run only when solo planning is active. No quest IDs or route orders from the evaluation are used to select live actions. The planner keeps the original eligibility, pin and partner rules. Directional caches are partial, and cost estimates can differ from travel in the client.
+
+### Matched ordering through level 41
+
+| Shared set | Pricing | RestedXP | 0.4.3 | 0.4.4 | Gap before | Gap after | Saved |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous 303 quests | Frozen | 24:13:34 | 28:48:10 | 28:35:48 | 18.89% | 18.04% | 0:12:22 |
+| Current 305 quests | Frozen | 24:25:44 | 29:00:43 | 28:48:21 | 18.76% | 17.92% | 0:12:22 |
+| Current 305 quests | Expanded evaluation | 24:25:29 | 28:51:18 | 28:37:09 | 18.14% | 17.17% | 0:14:09 |
+
+The previous set also requires matching 0.4.2. The current intersection has 980 actions. The frozen evaluation uses `4684a75631d34c03`, identical level-40 access to all compatible flights, no hearth, no risk surcharge and the same quest work model. The expanded evaluation uses `4f8a972303333aa5`, covering 1,587 of the 1,778 requested matched walks. Both include only common completed quests. Neither measures a live race or RestedXP's time to level 60.
+
+On the current frozen set the remaining deficit is 4h 22m 38s. Stranglethorn recovered 9m 48s and Wetlands recovered 1m 30s by destination. The remaining gaps in those zones are 41m 20s and 39m 41s. Matched quest-zone changes stayed at 49 against the reference's 43.
+
+### Solver follow-up
+
+| Inputs | Version | Prior pickup opportunities | Suspect returns | Windows | Shorter orders | Estimated walking potential |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.3 | 54 | 4 | 240 | 92 | 0:53:07 |
+| Extended | 0.4.4 | 54 | 4 | 242 | 90 | 0:44:26 |
+| Public | 0.4.3 | 58 | 6 | 248 | 84 | 0:55:59 |
+| Public | 0.4.4 | 57 | 6 | 248 | 84 | 0:50:01 |
+
+All windows reached CP-SAT optimality under their local constraints. Window boundaries change with the sequence and exclude flights. The solver can miss an entire flight detour and can suggest an order that loses time in the next visit. The potential is useful for prioritizing investigation. It cannot be added to the measured gains.
+
+Use the strict solo, camp and audit commands in the earlier reproduction sections with these terrain versions. Run `tools/compare_trips.lua` with matching quest-only reports and the local reference projection. Include the 0.4.2 report first to reproduce the previous set. Tests passed across 149 progression, 85 trip, 27 field, 32 local-return and 21 Python checks, plus the other Lua suites and both install packages.

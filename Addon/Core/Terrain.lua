@@ -277,6 +277,31 @@ function Terrain.Visit(start, player, jobs, onward, price, rate, width, levels, 
   return best
 end
 
+-- Co-located hand-ins generate many equivalent permutations. Use
+-- the shared reward as the exit once, leaving the beam for actual
+-- work. Both choices pay to reach that exit after the field stops.
+function Terrain.SharedReturn(start, jobs, price, width, threshold)
+  if #jobs<3 or #jobs>6 or #jobs[1]~=1 then return end
+  local home,fields=jobs[1][1],{}
+  for _,job in ipairs(jobs) do
+    local last=job[#job]
+    if not last or last.zoneId~=home.zoneId or last.x~=home.x or last.y~=home.y then return end
+    if #job>1 then
+      local field={}
+      for i=1,#job-1 do field[i]=job[i] end
+      fields[#fields+1]=field
+    end
+  end
+  local approach=price(start,home)
+  if #fields<2 or approach==math.huge then return end
+  local leave=Terrain.BeamTrip(home,fields,price,width,nil,home)
+  local stay=Terrain.BeamTrip(start,fields,price,width,nil,home)
+  if leave and stay then
+    local gain=approach+leave.cost-stay.cost
+    if gain>=threshold and gain>0 then return fields[stay.first][1],gain end
+  end
+end
+
 -- A partial mesh has much better coverage on trips we have taken before.
 -- Comparing those walks against unmeasured distant alternatives creates
 -- spurious departures. Use a common prior for the frontier and hub bids.

@@ -331,5 +331,56 @@ check(replan(hillSnap,function(_,t) t.visitBeamSavings=900 end).questId==488,
 check(replan(hillSnap,function(x) x.pinnedStops={488} end).questId==488,
   "a pin beats the wider search")
 plain(hillSnap,function(x) x.questLogStatus="degraded" end,"a degraded log cannot start a beam trip")
+-- These small directed distances are synthetic. They replace both
+-- zones' tables so different local navigation caches give the same test.
+local function installTerrain(approach)
+  fg=M.load()
+  fg.Terrain.Attach(fg.Data,{schema=1,maps={},walks={
+    [11]={Alliance={}},[33]={Alliance={}}
+  }})
+  local function walk(origin,x,y,seconds)
+    local code=function(a,b)return math.floor(a*100+.5)*10001+math.floor(b*100+.5) end
+    local r=fg.Data.zones.zone_dimensions[11].walks.Alliance
+    local i=code(origin[1],origin[2])
+    r[i]=r[i] or {}
+    r[i][code(x,y)]=math.floor(seconds*91)*1000000
+  end
+  walk({38.91,52.34},65.39,71.01,250)
+  walk({38.91,52.34},56.37,40.4,approach)
+  walk({56.37,40.4},65.39,71.01,102)
+  walk({65.39,71.01},59.53,72.67,28)
+  walk({65.39,71.01},60.33,73.77,24)
+end
+installTerrain(115)
+local localSteps, localSnaps=play(3,21,18715,11,38.91,52.34,{-279,484,306},
+  {276,463,470,98282,98197},{305})
+check(localSteps[1].questId==276 and localSteps[1].stepKind=="Accept"
+    and localSteps[1].circuitQuestId==484 and localSteps[2].questId==484
+    and localSteps[3].questId==276,"visit the giver before visiting the shared field")
+check(replan(localSnaps[1],function(x) x.pinnedStops={484} end).questId==484,
+  "a pin overrides the new pickup")
+-- Terrain data and the router cache are immutable for a session.
+installTerrain(320)
+local costly=play(1,21,18715,11,38.91,52.34,{-279,484,306},
+  {276,463,470,98282,98197},{305})
+check(costly[1].questId==484,"a costly approach cannot get a free pickup")
+local letterSteps=play(1,34,17889,33,38.04,3.01,{-189,-213,-577,-578,330},
+  {210,331,188,97420,601,627},{185,186,187,328,329,616})
+check(letterSteps[1].questId==330 and letterSteps[1].stepKind=="Interact"
+    and (letterSteps[1].circuitSaving or 0)>300,"finish a local hand-off before the distant return")
+local visitState, visitDriver=setup(34,21029,33,37.74,3.3,{-189,-213,-577,-578,210},
+  {188,97420,601,627},{185,186,187,328,329,330,331,616})
+local firstVisit=visitDriver:current()
+local visit=visitDriver.init.committedHorizon.returnVisit
+check(visit and visit.a==188 and visit.b==97420 and firstVisit.questId==188,
+  "price both loops and the original hand-in")
+check(not visitState.held[188] and not visitState.held[97420] and
+  #visitDriver.init.committedHorizon.nextSteps==0,"a forecast cannot award either pickup")
+local visitSnap=visitDriver.init.lastSnapshot
+check(replan(visitSnap,function(x) x.pinnedStops={210} end).questId==210,
+  "preserve the pinned delivery")
+plain(visitSnap,function(x) x.player.xp=x.player.xpMax-1 end,"keep the level-earning reward")
+plain(visitSnap,function(x) x.questLogStatus="degraded" end,"verify the log before delaying the return")
+plain(visitSnap,function(x) x.hearthWasRead=false end,"require an observed hearth for both orders")
 print("Trip gaps", passed, failed)
 assert(failed == 0)

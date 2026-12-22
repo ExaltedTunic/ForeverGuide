@@ -157,3 +157,21 @@ assert(not mesh.Visit(0,p,offers,100,function(x,y)
   return line(x,y)
 end,1,4,3,1))
 print("Forecast level gates, exit costs and live first action passed")
+
+-- Two ready rewards and two field jobs share the same giver.
+-- Different table identities at the same coordinates must coalesce.
+local function stop(x) return {zoneId=11,x=x,y=50} end
+local function walk(a,b) return math.abs(a.x-b.x) end
+local town, nearby, second = stop(100), stop(25), stop(40)
+local grouped = {{town},{stop(100)},{nearby,stop(100)},{second,stop(100)}}
+local chosen, saved = mesh.SharedReturn(stop(20),grouped,walk,8,10)
+assert(chosen==nearby and saved==150)
+assert(not mesh.SharedReturn(stop(20),grouped,walk,8,151))
+assert(not mesh.SharedReturn(stop(20),grouped,function(x,y)
+  if x==town or y==town then return math.huge end
+  return walk(x,y)
+end,8,10))
+grouped[4][2].zoneId=33
+assert(not mesh.SharedReturn(stop(20),grouped,walk,8,10))
+assert(not mesh.SharedReturn(stop(20),{{town},{nearby,town}},walk,8,10))
+print("Co-located rewards, fixed exit, price threshold and unreachable legs passed")

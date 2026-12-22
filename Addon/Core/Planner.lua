@@ -4600,6 +4600,10 @@ for _, fact in ipairs(ordered) do
     why = "Pick this up nearby before heading to " .. quests[fact.outingWitness].name .. "."
   elseif fact.outingKind == "zoneVisit" then
     why = "Pick this up first to fit more work into the visit before " .. quests[fact.circuitQuestId].name .. "."
+  elseif fact.outingKind == "fieldGiver" then
+    why = "Pick this up on the way to the same area as " .. quests[fact.circuitQuestId].name .. "."
+  elseif fact.outingKind == "returnVisit" then
+    why = "Finish the nearby work before returning to " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "terrainTrip" then
     why = "Take this stop first to shorten the trip through your remaining quests."
   elseif fact.outingKind == "stock" then
@@ -5647,6 +5651,7 @@ local horizon = {
   carryTrip = ctx.carryTrip,
   localTrip = ctx.localTrip,
   portTrip = ctx.portTrip,
+  returnVisit = ctx.returnVisit,
   departureZone = ctx.departureZone,
   tripSchedule = ctx.tripSchedule,
   pendingCamp = ctx.pendingCamp,
@@ -14783,6 +14788,206 @@ function schedule.zoneVisit(lead, facts, pos, ctx, capacity, blocked)
   end
 end
 
+-- An immediate hand-off can get stranded when a distant stack of
+-- rewards wins. Price the later trip back, including the same exit.
+function schedule.returnVisit(lead,facts,pos,ctx,capacity,blocked,slots,credit,protected,candidates)
+  local t,s=ctx.tuning,ctx.snapshot
+  local world=ctx.data.terrainWorld
+  local rect=world and world.zones.zone_dimensions[pos.zoneId]
+  if not rect or not rect.walks or not rect.walks[travellerFaction(ctx)]
+      or not ctx.combatBids or not ctx.batchVisits or #s.questLog<2
+      or ctx.carryTrip or ctx.tripSchedule or ctx.portTrip or ctx.localTrip or ctx.hasClassShortcuts
+      or not s.hearthWasRead or not s.timeSeconds or not pos.x or not pos.y
+      or not s.player.xp or not carryJob(lead) or lead.kind~="TurnIn" or not lead.logEntry
+      or lead.zoneId~=pos.zoneId or lead.travel<t.outingRegionMinSavingsSeconds
+      or lead.travelMethod~="ground" and lead.travelMethod~="flight"
+      or not s.player.xpMax or blocked(lead) or not lead.logEntry.readyToTurnIn
+      or lead.quest.is_group or lead.quest.class_ids
+      or earnsLevel(lead,s.player) then return end
+  local leg,direct=carryPrice(ctx,{},true,world)
+  local age=credit(lead)
+  local ready,letter,close=0,nil,nil
+  for _,entry in ipairs(s.questLog) do
+    local f=facts[entry.questId]
+    if entry.isFailed then return end
+    if carryJob(f) and f.logEntry and f.zoneId==pos.zoneId and not blocked(f) then
+      if f.kind=="TurnIn" and f.travel>=t.outingRegionMinSavingsSeconds
+          and leg(f,lead)<=t.carryPickupSeconds then
+        ready=ready+1
+        age=math.max(age,credit(f))
+      elseif f.kind=="Interact" and simpleMessage(f,1) and samePoint(f,f.remainingPoints[1]) then
+        if f.travel<=t.protectedPickupDetourSeconds and f.travelMethod=="ground"
+            and candidates[f.questId] and (not protected or f.protectedWork)
+            and (not close or f.travel<close.travel or f.travel==close.travel and f.questId<close.questId) then
+          close=f
+        elseif f.travel>=t.outingRegionMinSavingsSeconds and leg(f,lead)<=t.carryPickupSeconds
+            and (not letter or f.questId<letter.questId) then letter=f end
+      end
+    end
+  end
+  local function chooseVisit(f,gain,h)
+    f.finishCamp,f.outingKind=true,"returnVisit"
+    ctx.returnVisit=h
+    return circuitChoice(f,lead,gain)
+  end
+  if close then
+    local old=direct(pos,lead)+direct(lead,close)+direct(close,lead)
+    local gain=old-leg(pos,close)-leg(close,lead)
+    if old<math.huge and gain-age>=t.outingFieldMinSavingsSeconds then return chooseVisit(close,gain) end
+  end
+  if not letter or ready<t.visitBatchMinOffers or slots<=t.questLogTightSlots+t.tripFreeSlots then return end
+  -- A held delivery identifies the planned return to this cluster.
+  -- Consider two independent loops that each pay at their own giver.
+  local function collection(f)
+    if not carryJob(f) or f.zoneId~=pos.zoneId or f.travelMethod~="ground" or f.quest.is_group
+        or f.quest.class_ids or f.dropReserve or blocked(f) or (f.logEntry and not candidates[f.questId])
+        or #(f.quest.objectives or {})~=1 or not f.quest.turnin_x or not f.quest.turnin_y then return end
+    local q,o=f.quest,f.quest.objectives[1]
+    if o.kind~="collect" or o.source_quest_id or o.dungeon_id or not o.x or not o.y or o.verb=="buy"
+        or (o.zone_id or q.zone_id)~=pos.zoneId or q.giver_kind~="npc"
+        or q.giver_x~=q.turnin_x or q.giver_y~=q.turnin_y
+        or (q.giver_zone_id or q.zone_id)~=pos.zoneId or (q.turnin_zone_id or q.zone_id)~=pos.zoneId then return end
+    if f.kind=="Accept" then return schedule.contained(f) and #f.remainingPoints==2 and capacity(f) end
+    return f.logEntry and (f.kind=="Collect" and #f.remainingPoints==1 or f.kind=="TurnIn" and f.logEntry.readyToTurnIn)
+  end
+  -- Revalidate both legs before continuing. No log, progress, level
+  -- or transport availability is inferred from the prior recommendation.
+  local h=s.committedHorizon and s.committedHorizon.returnVisit
+  if h and h.exit==lead.questId and h.letter==letter.questId and h.level==s.player.level and h.zone==pos.zoneId
+      and s.timeSeconds>=h.start and s.timeSeconds-h.start<t.carryMaxSeconds then
+    local f=facts[h.a]
+    if cachedNumberKeys(s.completedQuests)[h.a] then
+      f=facts[h.b]
+    elseif not collection(facts[h.b]) then return end
+    if not collection(f) or (protected and not f.protectedWork)
+        or (f.kind=="Accept" and earnsLevel(f,s.player)) then return end
+    local endAt=f.remainingPoints[#f.remainingPoints] or f
+    if f.kind=="Accept" and (leg(f,f.remainingPoints[1])==math.huge
+        or leg(f.remainingPoints[1],endAt)==math.huge) then return end
+    if f.kind=="Collect" and leg(f,endAt)==math.huge then return end
+    local old=direct(pos,lead)+direct(lead,f)+direct(endAt,lead)
+    local gain=old-leg(pos,f)-leg(endAt,lead)
+    if old<math.huge and gain>=t.outingFieldMinSavingsSeconds and h.saving-age>=t.outingFieldMinSavingsSeconds then
+      return chooseVisit(f,gain,h)
+    end
+    return
+  end
+  if protected or ready+1~=#s.questLog or not ctx.priceVisits then return end
+  local directReturn = direct(pos,lead)
+  if directReturn==math.huge then return end
+  local jobs={}
+  for _,f in pairs(facts) do
+    if f.kind=="Accept" and f.zoneId==pos.zoneId and f.travel and f.travel<lead.travel
+        and f.quest.level and f.quest.level>=s.player.level-t.visitBatchLevelGap and collection(f) then
+      jobs[#jobs+1]=f
+      if #jobs>t.tripPickupLimit then return end
+    end
+  end
+  -- Equal endpoints, equal work. Give the separate trip the
+  -- cheaper order and a cooled stone. Both loops' internal walks
+  -- cancel in the travel delta, but count against the XP rate.
+  local effort={}
+  for _,f in ipairs(jobs) do
+    local site=f.remainingPoints[1]
+    effort[f]=leg(f,site)+leg(site,f)+f.completion
+  end
+  local best
+  for _,a in ipairs(jobs) do
+    if a.travel<=t.carryPickupSeconds and candidates[a.questId] then
+      for _,b in ipairs(jobs) do
+        if a~=b and s.player.xp+a.xpValue+b.xpValue<s.player.xpMax then
+          local old=directReturn+math.min(
+            direct(lead,a)+direct(a,b)+direct(b,lead),
+            direct(lead,b)+direct(b,a)+direct(a,lead))
+          local joint=leg(pos,a)+leg(a,b)+leg(b,lead)
+          local delay=joint+effort[a]+effort[b]-directReturn
+          local allowance=(a.xpValue+b.xpValue)*(directReturn+lead.completion)/lead.xpValue
+          local gain=old-joint-math.max(0,delay-allowance)
+          if old<math.huge and gain-age>=t.outingFieldMinSavingsSeconds
+              and (not best or gain>best.saving or gain==best.saving and (a.questId<best.a
+              or a.questId==best.a and b.questId<best.b)) then
+            best={a=a.questId,b=b.questId,exit=lead.questId,letter=letter.questId,
+              zone=pos.zoneId,start=s.timeSeconds,level=s.player.level,saving=gain}
+          end
+        end
+      end
+    end
+  end
+  if best then return chooseVisit(facts[best.a],best.saving,best) end
+end
+
+-- After choosing an actual field destination, check whether a giver
+-- on the approach sends us straight back to that same site. The
+-- protected leg ends at the original field, not the new objective.
+function schedule.giverBeforeField(field,facts,pos,ctx,capacity,blocked,slots)
+  local t,s=ctx.tuning,ctx.snapshot
+  if not ctx.priceVisits or not ctx.combatBids then return end
+  -- The greedy choice can still change in ordering polish. Require
+  -- either the selected terrain step or a single field job in town.
+  local town = field.kind=="Accept" and schedule.contained(field) and simpleMessage(field,2)
+    and field.zoneId==pos.zoneId and field.travelMethod=="ground"
+    and field.travel<=t.protectedPickupDetourSeconds and #s.questLog==1
+  if town then field=facts[s.questLog[1].questId] end
+  if not carryJob(field) or (not town and field.outingKind~="terrainTrip") or not field.isField or not field.logEntry
+      or field.zoneId~=pos.zoneId or field.travelMethod~="ground" or field.travel<t.carryPickupSeconds
+      or slots<=t.questLogTightSlots+t.tripFreeSlots or not s.hearthWasRead or not s.timeSeconds
+      or ctx.hasClassShortcuts or ctx.tripSchedule or ctx.carryTrip or ctx.localTrip or ctx.portTrip
+      or not ctx.data.terrainWorld or field.dropReserve
+      or not pos.x or not pos.y or field.quest.is_group or field.quest.class_ids or not field.remainingPoints
+      or not (field.kind=="Kill" or field.kind=="Collect") or blocked(field) then return end
+  local leg,direct=carryPrice(ctx,{},false,ctx.data.terrainWorld)
+  local travel=leg(pos,field)
+  if travel==math.huge then return end
+  local offers={}
+  for _,g in pairs(facts) do
+    if g.kind=="Accept" and g.zoneId==pos.zoneId and g.travelMethod=="ground" and g.travel
+        and g.travel<=field.travel and g.quest.giver_kind=="npc" and schedule.contained(g)
+        and #g.remainingPoints>=2 and #g.remainingPoints<=3 and samePoint(g,g.remainingPoints[#g.remainingPoints])
+        and g.quest.level and g.quest.level>=s.player.level-t.visitBatchLevelGap and capacity(g) and not blocked(g) then
+      local match=#(g.quest.objectives or {})==#g.remainingPoints-1
+      for _,o in ipairs(g.quest.objectives or {}) do
+        if o.source_quest_id or (o.kind~="kill" and o.kind~="collect") or o.verb=="buy" then match=false end
+      end
+      if match then
+        offers[#offers+1]=g
+        if #offers>t.tripPickupLimit then return end
+      end
+    end
+  end
+  local best,saving
+  for _,g in ipairs(offers) do
+    local site=g.remainingPoints[1]
+    local via=leg(pos,g)+leg(g,field)
+    local reach=leg(field,site)
+    local pay=field.remainingPoints[1]
+    -- Compare two complete outings when both rewards are in town.
+    if town and #field.remainingPoints==1 and pay and pay.zoneId==pos.zoneId and pay.x and pay.y
+        and not pay.dungeonId and #g.remainingPoints==2
+        and leg(pay,g)<=t.tacticalDetourSeconds and leg(pos,g)<=t.tacticalDetourSeconds
+        and via-travel<=t.protectedPickupDetourSeconds and reach<travel then
+      local old=direct(pos,field)+direct(field,pay)+direct(pay,g)+direct(g,site)+direct(site,g)+direct(g,pay)
+      local gain=old-via-reach-leg(site,g)-leg(g,pay)
+      if old<math.huge and gain>=t.outingRegionMinSavingsSeconds and
+          (not best or gain>saving or gain==saving and g.questId<best.questId) then
+        best,saving=g,gain
+      end
+    -- In the field, compare through the first shared work site.
+    elseif not town and via-travel<=t.protectedPickupDetourSeconds and reach<=t.tacticalDetourSeconds
+        and (#g.remainingPoints==2 or leg(site,g.remainingPoints[2])<=t.tacticalDetourSeconds) then
+      local old=direct(pos,field)+direct(field,g)+direct(g,site)
+      local gain=old-via-reach
+      if old<math.huge and gain>=t.outingFieldMinSavingsSeconds and
+          (not best or gain>saving or gain==saving and g.questId<best.questId) then
+        best,saving=g,gain
+      end
+    end
+  end
+  if best then
+    best.finishCamp,best.outingKind=true,"fieldGiver"
+    return circuitChoice(best,field,saving)
+  end
+end
+
 -- Compare complete local trips before starting a new pass. Only the lead
 -- can be a pickup. All other work must already be available in the log.
 function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidates, credit, protected)
@@ -14857,7 +15062,12 @@ function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidat
   if #jobs <= 3 then
     best,gain = FG.Terrain.BestFirst(pos,jobs,leg,t.turnInReturnSweepMinSavingsSeconds or 10)
   elseif not ctx.readyBatch and not ctx.localTrip and not ctx.portTrip then
-    best,gain = FG.Terrain.BeamFirst(pos,jobs,leg,t.visitBeamWidth,t.visitBeamSavings)
+    if lead.kind=="TurnIn" then
+      best,gain=FG.Terrain.SharedReturn(pos,jobs,leg,t.visitBeamWidth,t.visitBeamSavings)
+    end
+    if not best then
+      best,gain=FG.Terrain.BeamFirst(pos,jobs,leg,t.visitBeamWidth,t.visitBeamSavings)
+    end
   end
   -- A protected block may advance only its own unfinished work.
   if protected then
@@ -20073,7 +20283,9 @@ while #ordered < maxSteps and #candidates > 0 do
         exclusiveBlocked, curFreeLocal) or first
     end
     if not first and ctx.batchVisits then
-      first = schedule.passingBatch(facts[bestId], facts, pos, ctx, logCapacityAllows,
+      first = schedule.returnVisit(facts[bestId], facts, pos, ctx, logCapacityAllows, exclusiveBlocked,
+        curFreeLocal, turnInStalenessCredit, turnInBlockProtected, candidateSet)
+        or schedule.passingBatch(facts[bestId], facts, pos, ctx, logCapacityAllows,
         exclusiveBlocked, curFreeLocal, turnInBlockProtected)
         or schedule.flightDelivery(facts[bestId], facts, pos, ctx, logCapacityAllows,
           exclusiveBlocked, curFreeLocal)
@@ -20097,6 +20309,10 @@ while #ordered < maxSteps and #candidates > 0 do
     if not first and ctx.batchVisits then
       first = schedule.terrainTrip(facts[bestId], facts, pos, ctx, logCapacityAllows,
         exclusiveBlocked, candidateSet, turnInStalenessCredit, turnInBlockProtected)
+    end
+    if ctx.batchVisits and (not first or first.outingKind=="terrainTrip") then
+      first = schedule.giverBeforeField(first or facts[bestId],facts,pos,ctx,logCapacityAllows,
+        exclusiveBlocked,curFreeLocal) or first
     end
     if first and not exclusiveBlocked(first) then
       bestId = first.questId
