@@ -538,3 +538,77 @@ The frozen comparison uses `4684a75631d34c03`. The expanded evaluation uses `f86
 CP-SAT solved each bounded window to optimality under its local constraints. The windows exclude flights, can shift with the route and cannot predict downstream costs. These estimates are separate from measured savings. For example, changing the order around an escort looked cheaper locally but slowed the longer replay.
 
 Use the strict solo, camp and audit commands in the reproduction sections above. Run `tools/compare_trips.lua` with the local reference projection and the two extended quest-only reports. All Lua suites passed, including 104 trip checks and 149 progression checks. The 21 Python tests passed. Both installation archives were verified against the replay inputs.
+
+## 0.4.6 shared field trips
+
+The solo Night Elf Hunter reached level 41 **30m 18s sooner on extended inputs** and **16m 18s sooner on public inputs** than in 0.4.5 (`2cb5db0`). Both gains held through level 60. The planner saved all of that time on travel. Quest actions, combat XP, quest fights, camp kills and camp time matched each control.
+
+### Strict journeys
+
+| Inputs | Version | Time to 41 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.5 | 52:49:58 | 33:05:59 | 84 | 137 | 22 | 533 | 2624 | 0 | 1244 / 1426 |
+| Extended | 0.4.6 | 52:19:40 | 32:35:41 | 84 | 139 | 22 | 533 | 2624 | 0 | 1230 / 1424 |
+| Public | 0.4.5 | 55:34:30 | 36:59:12 | 94 | 181 | 26 | 522 | 2466 | 0 | 1150 / 1437 |
+| Public | 0.4.6 | 55:18:12 | 36:42:54 | 94 | 181 | 26 | 522 | 2466 | 0 | 1146 / 1433 |
+
+| Inputs | Version | Time to 60 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.5 | 149:43:28 | 78:49:18 | 238 | 548 | 58 | 978 | 4303 | 2205 | 2348 / 2800 |
+| Extended | 0.4.6 | 149:13:10 | 78:19:00 | 238 | 550 | 58 | 978 | 4303 | 2205 | 2334 / 2798 |
+| Public | 0.4.5 | 151:02:05 | 79:27:34 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2147 / 2725 |
+| Public | 0.4.6 | 150:45:47 | 79:11:16 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2143 / 2721 |
+
+Times use hours, minutes and seconds. Savings use the unrounded clocks. All transitions include transit zones. A → B → A counts immediate quest-zone returns. Priced walks show terrain hits over requested walks. Missing walks use ordinary estimates.
+
+The extended route took one additional flight leg (44 to 45 through level 41) and made two more transit crossings. Hearth uses, quest-zone changes and immediate returns stayed flat in both pairs. The public route used the same number of flights as before.
+
+The builds used frozen terrain versions `389fb0b45fc8e6ae` for extended and `d416850fbd81891f` for public. Inputs were Classic combat, 1× XP, no rested bonus, no mount, no assumed professions or item starters. Camps were off in the level 41 audits. The level 60 runs used the existing 60 seconds per camp kill and reproduced the corresponding audit actions through 41. Each pair matched on counts by quest, action, objective and position. The last reordered action was 1721 on extended and 1555 on public. All runs reached the target without stalls, recoveries or coverage fill. The late XP curve remains provisional.
+
+### What changed in the live planner
+
+| Visit | Decision | Extended saving | Public saving |
+| --- | --- | ---: | ---: |
+| Wetlands, level 22 | Take the hunt on the approach to two nearby rewards to avoid returning for it. | 1m 55.3s | 0 |
+| Wetlands, level 27 | Collect both jobs at the same giver before the delivery. Finish the short hand-off and visit the northern field before returning to town. | 5m 07.4s | 0 |
+| Riverglades, level 37 | Take the faction-specific hunt before visiting a remote field. Finish scattered collections on the way. | 6m 49.7s | 6m 49.7s |
+| Riverglades, levels 38–39 | Turn in a reward and finish a nearby conversation that opens another collection on the next outing. | 4m 13.5s | 4m 19.7s |
+| Stranglethorn Vale, level 40 extended and 35 public | Take the hunts before reaching the first target. Include the next collection when pricing a long delivery that would split the current chain. | 12m 12.2s | 5m 09.0s |
+
+Savings are changes between level milestones. Public inputs followed a different Wetlands route. One alternative Wetlands order looked faster locally but slowed the extended journey through 41, so it was discarded.
+
+The new comparisons use the existing solo Alliance Hunter profile through level 40 with terrain data. They use the current log and travel prices without hardcoded zones or quests. For a faction-specific pair, the opposite version must belong exclusively to the other faction. A forecast can protect the next field trip only if the follow-up passes eligibility checks. The live planner chooses one executable action, then reevaluates. Duo routing and camp policy are unchanged.
+
+### Shared quest comparison through 41
+
+The local RestedXP projection and both extended orders share 305 complete quests and 980 actions. This excludes 18 of the reference's 323 quests and 228 of ForeverGuide's 533. All orders use a level 40 travel snapshot, every compatible flight, no hearth, no risk surcharge and the same quest work model. These are simulated ordering costs on shared work. Live leveling times and a level 60 comparison against RestedXP remain unknown.
+
+| Pricing | RestedXP | 0.4.5 | 0.4.6 | Gap before | Gap after | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen | 24:25:44 | 28:39:37 | 28:27:35 | 17.32% | 16.50% | 12m 02s |
+| Expanded evaluation | 24:25:29 | 28:27:51 | 28:14:18 | 16.54% | 15.61% | 13m 33s |
+
+The frozen comparison uses `4684a75631d34c03`. The expanded evaluation uses `59dfbbe02836a8a8` and prices 1,602 of 1,797 requested walks from terrain. The frozen gap remains **4h 01m 51s**. Matched quest-zone changes stayed at 49 against 43 for the reference. Travel within zones fell by 12m 22s while the cost of crossing between zones rose by 20s.
+
+| Destination | Frozen deficit before | Frozen deficit after | Frozen saving | Expanded saving |
+| --- | ---: | ---: | ---: | ---: |
+| Stranglethorn Vale | 41m 20s | 41m 01s | 19s | 1m 57s |
+| Wetlands | 39m 41s | 33m 55s | 5m 46s | 5m 21s |
+| Riverglades | 36m 58s | 31m 02s | 5m 56s | 6m 15s |
+
+Stranglethorn shows why the clocks differ. The shared comparison omits quests 574, 196 and 205. In the complete journey those quests make the northern field and the return from the distant delivery cheaper to combine. With those stops removed, the comparison prices a long direct return to the remaining reward. Stranglethorn is still the largest deficit.
+
+### Visit review and regression checks
+
+| Inputs | Version | Earlier pickup opportunities | Suspect returns | Windows | Shorter orders | Estimated walking potential |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.5 | 51 | 2 | 241 | 89 | 34m 29s |
+| Extended | 0.4.6 | 48 | 2 | 240 | 88 | 29m 38s |
+| Public | 0.4.5 | 55 | 5 | 248 | 84 | 44m 39s |
+| Public | 0.4.6 | 55 | 5 | 246 | 82 | 44m 25s |
+
+CP-SAT solved every bounded window to optimality under the local constraints. These windows exclude flights and can shift with the route. The estimates do not include downstream effects and are separate from the replay savings.
+
+The six reduced scenarios in `tools/test_trip_gaps.lua` selected different first actions between versions. In a local Lua 5.1 timing sample, the two chain checks raised median planning CPU time from 13.6 to 18.2 ms and 10.8 to 17.5 ms. Each measurement used 40 calls to `Planner.Plan` with a fresh snapshot copy and prebuilt frontier after one warm-up. These are synthetic cases outside the client.
+
+Use the strict solo, camp and audit commands in the reproduction sections above. Run `tools/compare_trips.lua` with the local reference projection and the two extended quest-only reports. All Lua suites passed, including 121 trip checks on both sets of inputs and 149 progression checks. All 21 Python tests passed. Both installation archives were verified against the replay inputs.

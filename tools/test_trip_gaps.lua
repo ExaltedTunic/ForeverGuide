@@ -453,5 +453,77 @@ check(gather.questId==1439 and gather.stepKind=="Collect" and gather.circuitQues
   "finish the local chain without releasing a reserved hunt in another zone")
 check(parked(true).circuitQuestId~=97284,"a skipped child cannot promise the return")
 
+-- Synthetic terrain tables keep the fixtures independent of the
+-- optional navigation pack.
+fg=M.load()
+fg.Terrain.Attach(fg.Data,{schema=1,maps={},walks={
+  [11]={Alliance={}},[33]={Alliance={}},
+  [16591]={Alliance={}}
+}})
+local hunt,huntSnaps=play(1,22,16329,11,44.31,24.7,{-470,-98282},{294,469},{277})
+check(hunt[1].questId==294 and hunt[1].stepKind=="Accept" and hunt[1].circuitSaving>=30,
+  "take the hunt on approach to the two ready rewards")
+plain(huntSnaps[1],function(x) x.questLogStatus="degraded" end,"do not count uncertain rewards")
+plain(huntSnaps[1],function(x) x.player.xp=x.player.xpMax-3000 end,"stop the forecast before a level")
+check(replan(huntSnaps[1],function(x) x.questLog[1].readySince=x.timeSeconds-2400 end).questId~=294,
+  "old rewards retain their return credit")
+
+local coastTrip,coastLog=play(7,27,10618,11,38.81,52.39,{},
+  {87491,98245,98246,469,472,98072,464,98208,288,98293},{471,299,484})
+check(coastTrip[1].questId==98245 and coastTrip[1].circuitQuestId==87491
+    and coastTrip[2].questId==98246 and coastTrip[3].questId==469,
+  "collect both jobs before riding past the giver")
+check(coastTrip[4].questId==87491 and coastTrip[4].circuitQuestId==469
+    and coastTrip[6].stepKind=="TurnIn" and coastTrip[7].questId==98246
+    and coastTrip[7].circuitQuestId==469,"finish the short hand-off and visit the northern field first")
+plain(coastLog[1],function(_,t) t.questLogMaxSlots=8 end,"reserve room for later pickups")
+plain(coastLog[1],function(x) x.hearthWasRead=false end,"no assumed hearth state for the shared approach")
+
+local river,riverLog=play(4,37,48035,16591,41.18,62.92,{-94614,94842},{94931,94678,95147},{94963})
+check(river[1].questId==94931 and river[2].questId==94678 and river[2].circuitQuestId==94842,
+  "load the faction's hunt before leaving for the isolated field")
+check(river[3].questId==94842 and river[3].circuitQuestId==94678 and river[4].questId==94842,
+  "combine the collections before cashing in at their shared hub")
+local opposite=fg.Data.quests[94532]
+local faction=opposite.faction
+opposite.faction="Alliance"
+check(replan(riverLog[2],function()end).questId~=94678,
+  "do not advance a mutually exclusive same-faction choice")
+opposite.faction=faction
+
+local fieldRoute,fieldLog=play(4,38,65034,16591,68.15,48.57,{-95988,95121,95118},
+  {95957,95975,95254},{95961,96067})
+check(fieldRoute[1].questId==95988 and fieldRoute[2].questId==95957,
+  "unlock the shared field trip at the nearby reward before departure")
+local depart=replan(fieldLog[1],function(x) x.skippedStops[95975]=true end)
+check(depart.questId==95121 and depart.circuitQuestId==95988,
+  "leave for the field if the conversation cannot unlock its collection")
+
+local flight,flightLog=play(4,40,49584,33,27.17,77.01,{},
+  {574,207,97047,97048,192,196,623,97332,602,627,93443,670},{203,204,604,617,191,195,601})
+check(flight[1].questId==574 and flight[1].circuitQuestId==97047 and flight[2].questId==207
+    and flight[3].stepKind=="Kill" and flight[4].questId==97047,"collect the hunts before their shared flight destination")
+check(replan(flightLog[1],function(x) x.pinnedStops={97047} end).questId==97047,
+  "a pin overrides the flight comparison")
+
+-- A remote message wins the shorter search. A collection that unlocks
+-- the next field nearby changes the first action when the chain is legal.
+fg=M.load()
+fg.Terrain.Attach(fg.Data,{schema=1,maps={},walks={
+  [33]={Alliance={
+    [2482*10001+2303]={[2295*10001+1202]=9100*1000000,[2335*10001+4824]=24500*1000000},
+    [2295*10001+1202]={[2470*10001+893]=3800*1000000}
+  }}
+}})
+local kur,kurDriver=setup(40,56010,33,24.82,23.03,{97048,207,192,196},{205},
+  {97047,203,204,574,191,195},{[207]=1})
+local second=kur.held[207].objectives[2]
+second.have,second.finished=second.need,true
+local collect=kurDriver:current()
+check(collect.questId==207 and collect.stepKind=="Collect","finish the active collection before a distant delivery")
+local interrupted=replan(kurDriver.init.lastSnapshot,function(x) x.skippedStops[205]=true end)
+check(interrupted.questId==97048 and interrupted.circuitQuestId==207,
+  "do not reserve a field trip for a skipped follow-up")
+
 print("Trip gaps", passed, failed)
 assert(failed == 0)

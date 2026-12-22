@@ -9757,12 +9757,12 @@ end
 -- the end of the return trip. Compare the dedicated round trip with
 -- round trips from BOTH witnesses, so neither assumes a free exit.
 -- Only a published pickup can start a hold. Its deadline never slides.
-local function carryJob(f)
+local function carryJob(f, factionPair)
   return f and f.x and f.y and f.zoneId and f.travel and f.travelPenalty == 0
     and not f.trivial and not f.unconfirmed and not f.directFinish
     and not f.exhaustedAwaitingReady and not f.dropDungeonId
     and f.xpValue and f.xpValue > 0 and f.quest.xp_known and not f.isClassMilestone
-    and not f.quest.class_id and not f.quest.dungeon_id and not f.quest.exclusive_group_id
+    and not f.quest.class_id and not f.quest.dungeon_id and (not f.quest.exclusive_group_id or factionPair == true)
     and not (f.logEntry and f.logEntry.isFailed)
 end
 
@@ -14419,8 +14419,8 @@ end
 -- A reservation is a priced complete trip, separate from the short
 -- executable horizon. Forecast levels are opportunities, never eligibility
 -- overrides. Keep at most tripReservedSlots actual pickups in flight.
-function schedule.offer(f,allowHearth)
-  if not carryJob(f) or f.kind~="Accept" or f.dropReserve or f.quest.class_ids
+function schedule.offer(f,allowHearth,factionPair)
+  if not carryJob(f,factionPair) or f.kind~="Accept" or f.dropReserve or f.quest.class_ids
       or f.quest.is_group or not f.quest.turnin_x or not f.quest.turnin_y
       or (f.quest.giver_kind~="npc" and f.quest.giver_kind~="object")
       or #f.remainingPoints==0 or (not allowHearth and f.travelMethod=="hearth") then return end
@@ -14430,8 +14430,8 @@ function schedule.offer(f,allowHearth)
   return true
 end
 
-function schedule.contained(f,allowHearth)
-  if not schedule.offer(f,allowHearth) then return end
+function schedule.contained(f,allowHearth,factionPair)
+  if not schedule.offer(f,allowHearth,factionPair) then return end
   for _,pt in ipairs(f.remainingPoints) do if pt.zoneId~=f.zoneId then return end end
   return true
 end
@@ -15157,6 +15157,317 @@ function schedule.visitExit(lead, facts, pos, ctx, capacity, blocked, candidates
   end
 end
 
+-- Read the next field or delivery at the current reward only after
+-- checking that the prerequisite would make it available.
+-- The projected child never enters the live frontier or the quest log.
+function schedule.nextStop(f, pay, kind, ctx)
+  local ids = f.quest.downstream_ids
+  if not ids or #ids ~= 1 then return end
+  local q = ctx.data.quests[ids[1]]
+  local o = q and #(q.objectives or {}) == 1 and q.objectives[1]
+  if not o or o.kind ~= kind or o.source_quest_id or not o.x or not o.y
+      or (o.zone_id or q.zone_id) ~= pay.zoneId or q.giver_kind ~= "npc"
+      or q.giver_zone_id ~= pay.zoneId or q.giver_x ~= pay.x or q.giver_y ~= pay.y
+      or q.turnin_zone_id ~= pay.zoneId or not q.turnin_x or not q.turnin_y
+      or not q.xp_known or not q.xp or q.xp <= 0 or q.is_group or q.dungeon_id
+      or q.class_id or q.class_ids or q.exclusive_group_id then return end
+  local e = getEligibility()
+  if e and e.CanPickUpAfter and e.CanPickUpAfter(ctx.snapshot,ctx.data,ctx.tuning,f.questId,ids[1]) then
+    return {zoneId=pay.zoneId,x=o.x,y=o.y}, {zoneId=pay.zoneId,x=q.turnin_x,y=q.turnin_y},
+      {questId=ids[1],quest=q}
+  end
+end
+
+-- Before overriding a chain, compare both first steps with its
+-- continuation priced to one fixed endpoint. At most four stops per
+-- job. No projected pickup is executable until the next replan.
+function schedule.finishChainFirst(lead,other,jobs,pos,ctx,leg)
+  local t,p = ctx.tuning,ctx.snapshot.player
+  local exit
+  if lead.kind=="Collect" and #jobs>=4 and #jobs[1]==3 and #(lead.quest.objectives or {})>2
+      and lead.protectedWork and other.travel>=t.outingRegionMinSavingsSeconds and simpleMessage(other,1) then
+    local site,pay = schedule.nextStop(lead,jobs[1][3],"collect",ctx)
+    if not site then return end
+    jobs[1][4],exit = site,pay
+  elseif lead.kind=="TurnIn" and #jobs==3 and #ctx.snapshot.questLog==3 and lead.travel<=t.carryPickupSeconds
+      and p.xp and p.xpMax and ctx.snapshot.questLogStatus=="trusted" then
+    -- Both field jobs come back to this hub. A short conversation
+    -- here can open another collection on the very same outing.
+    for i=2,3 do
+      local job = jobs[i]
+      if #job~=3 or not job[1].isField or leg(lead,job[3])>t.tacticalDetourSeconds then return end
+    end
+    local talk,drop,child = schedule.nextStop(lead,lead,"talk",ctx)
+    if not talk or not samePoint(talk,drop) or leg(lead,drop)>t.protectedPickupDetourSeconds
+        or p.xp+lead.xpValue+child.quest.xp>=p.xpMax then return end
+    local site,pay = schedule.nextStop(child,drop,"collect",ctx)
+    if not site or leg(drop,site)<=t.carryPickupSeconds then return end
+    jobs[1],exit = {lead,drop,site,pay},lead
+  else
+    return
+  end
+  local index
+  for i,j in ipairs(jobs) do if j[1]==other then index=i end end
+  if not index then return end
+  local first = FG.Terrain.BeamTrip(pos,jobs,leg,t.visitBeamWidth,1,exit)
+  local away = FG.Terrain.BeamTrip(pos,jobs,leg,t.visitBeamWidth,index,exit)
+  return first and away and away.cost - first.cost >= t.visitBeamSavings
+end
+
+-- Check whether a pickup and a held job can use the same approach.
+-- Keep the comparison local, with an explicit exit and fresh prices.
+function schedule.sharedApproach(lead,facts,pos,ctx,capacity,blocked,candidates,slots,credit,protected)
+  local t,s,world = ctx.tuning,ctx.snapshot,ctx.data.terrainWorld
+  local log = s.questLog
+  local rect = world and world.zones.zone_dimensions[pos.zoneId]
+  if not rect or not rect.walks or not rect.walks[travellerFaction(ctx)]
+      or ctx.tripSchedule or ctx.carryTrip or ctx.localTrip or ctx.portTrip or ctx.hasClassShortcuts
+      or not pos.x or not pos.y or not s.hearthWasRead or not s.timeSeconds
+      or not s.player.xp or not s.player.xpMax or slots <= t.questLogTightSlots + t.tripFreeSlots
+      or #log > 4 or #log == 1 then return end
+  if (#log==0 and lead.kind~="Accept") or (#log>0 and not lead.logEntry) then return end
+  -- Some shared hunts have exactly one version per faction. Only
+  -- allow a confirmed frontier member with an opposite-faction twin.
+  -- Never choose between branches available to the same character.
+  local function factionPair(f)
+    local gid = f.quest.exclusive_group_id
+    if not gid then return false end
+    local groups = ctx.data.prereqs and ctx.data.prereqs.exclusive_groups
+    local ids = groups and groups[gid]
+    if not ids or #ids ~= 2 or not candidates[f.questId] or f.quest.faction ~= s.player.faction then return false end
+    local id = ids[1]==f.questId and ids[2] or ids[2]==f.questId and ids[1]
+    local twin = id and ctx.data.quests[id]
+    return twin and twin.exclusive_group_id == gid and not facts[id]
+      and twin.faction == (s.player.faction == "Alliance" and "Horde" or "Alliance")
+  end
+  local function localJob(f)
+    return f and carryJob(f,factionPair(f)) and f.zoneId == pos.zoneId and not blocked(f) and not f.dropReserve
+      and not f.quest.is_group and not f.quest.class_ids
+  end
+  if not localJob(lead) then return end
+  local function offer(f)
+    return f.zoneId == pos.zoneId and f.kind == "Accept" and f.quest.giver_kind == "npc"
+      and schedule.contained(f,false,factionPair(f)) and capacity(f) and not blocked(f)
+  end
+  local function choose(f,other,gain,minimum)
+    if gain < (minimum or t.outingFieldMinSavingsSeconds) or not (gain < math.huge) then return end
+    f.finishCamp,f.outingKind = true,"terrainTrip"
+    return circuitChoice(f,other,gain)
+  end
+  local leg,direct = carryPrice(ctx,{},false,world)
+  if #log == 0 then
+    -- When a shared giver and a second message are both on the
+    -- approach, pick up before passing them. Compare through the
+    -- same recipient, visiting the nearer field on the way.
+    if not protected and offer(lead) and lead.travelMethod=="ground" and lead.travel>t.carryPickupSeconds then
+      local dest = simpleMessage(lead,2)
+      if not dest then return end
+      local pair,out = {},nil
+      for _,f in pairs(facts) do
+        if f.travelMethod=="ground" and f.travel and f.travel<lead.travel and offer(f) then
+          if #f.remainingPoints==2 and samePoint(f,f.remainingPoints[2])
+              and #(f.quest.objectives or {})==1 and f.quest.objectives[1].kind=="collect" then
+            if #pair==2 then return end
+            pair[#pair+1]=f
+          elseif simpleMessage(f,2) then
+            if out then return end
+            out=f
+          end
+        end
+      end
+      if #pair~=2 or not samePoint(pair[1],pair[2]) or not out then return end
+      local pick = pair[1].questId<pair[2].questId and pair[1] or pair[2]
+      if leg(pick,out)>t.tacticalDetourSeconds then return end
+      local a,b,exit=pair[1].remainingPoints[1],pair[2].remainingPoints[1],out.remainingPoints[1]
+      local function approach(from)
+        return math.min(leg(from,a)+leg(a,exit),leg(from,b)+leg(b,exit))
+      end
+      -- Both orders include pick to out and lead to dest.
+      local split = direct(pos,lead)+direct(dest,pick)+approach(out)
+      local joint = leg(pos,pick)+leg(out,lead)+approach(dest)
+      return choose(pick,lead,split-joint)
+    end
+    -- Two flight destinations can share a field. Collect the hunt
+    -- before its first target, then do both jobs on the way back.
+    if protected or not offer(lead) or lead.travelMethod ~= "flight" or lead.travel < t.outingRegionMinSavingsSeconds
+        or #lead.remainingPoints ~= 3 or not samePoint(lead,lead.remainingPoints[3]) then return end
+    local p,q = lead.remainingPoints[1],lead.remainingPoints[2]
+    local best,saved,count = nil,nil,0
+    for _,f in pairs(facts) do
+      if f ~= lead and f.travelMethod == "flight" and offer(f) and #f.remainingPoints == 3
+          and #(f.quest.objectives or {}) == 2 and f.quest.objectives[1].kind == "kill"
+          and f.quest.objectives[2].kind == "kill" then
+        count = count + 1
+        if count > t.tripPickupLimit then return end
+        local x,y,pay = f.remainingPoints[1],f.remainingPoints[2],f.remainingPoints[3]
+        if leg(x,lead) <= t.protectedPickupDetourSeconds and leg(y,q) <= t.tacticalDetourSeconds
+            and leg(f,pay) <= t.protectedPickupDetourSeconds then
+          local split = direct(pos,lead)+leg(lead,p)+leg(p,q)+leg(q,lead)+direct(lead,f)
+            +leg(f,x)+leg(x,y)+leg(y,pay)
+          local joint = leg(pos,f)+leg(f,x)+leg(x,lead)+leg(lead,y)+leg(y,p)+leg(p,q)+leg(q,lead)+leg(lead,pay)
+          local gain = split-joint
+          if split < math.huge and joint < math.huge and (not best or gain > saved
+              or gain == saved and f.questId < best.questId) then best,saved = f,gain end
+        end
+      end
+    end
+    if best then return choose(best,lead,saved) end
+    return
+  end
+  if lead.travelMethod ~= "ground" or not lead.logEntry then return end
+  local fields,rewards = {},{}
+  for _,entry in ipairs(log) do
+    local f = facts[entry.questId]
+    if entry.isFailed or not localJob(f) or not f.logEntry or not candidates[f.questId]
+        or f.travelMethod ~= "ground" then return end
+    if f.kind == "TurnIn" and entry.readyToTurnIn and not earnsLevel(f,s.player) then
+      rewards[#rewards+1] = f
+    elseif f.isField and f.remainingPoints and #f.remainingPoints > 0 then
+      for _,point in ipairs(f.remainingPoints) do
+        if point.zoneId ~= pos.zoneId or not point.x or not point.y or point.dungeonId then return end
+      end
+      fields[#fields+1] = f
+    else
+      return
+    end
+  end
+  if #rewards == 2 and #fields == 0 and not protected then
+    -- Two close rewards are followed by a round trip. Compare the
+    -- pickup on approach with walking back for it after both rewards.
+    local a,b = rewards[1],rewards[2]
+    if s.player.xp + a.xpValue + b.xpValue >= s.player.xpMax or leg(a,b)>t.protectedPickupDetourSeconds
+        or leg(b,a)>t.protectedPickupDetourSeconds or lead.travel<=t.carryPickupSeconds then return end
+    local function via(start,finish)
+      return math.min(leg(start,a)+leg(a,b)+leg(b,finish),leg(start,b)+leg(b,a)+leg(a,finish))
+    end
+    local best,saved,count = nil,nil,0
+    for _,f in pairs(facts) do
+      if offer(f) and f.travelMethod=="ground" and f.travel<lead.travel and #f.remainingPoints==3
+          and samePoint(f,f.remainingPoints[3]) and #(f.quest.objectives or {})==2
+          and f.quest.objectives[1].kind=="kill" and f.quest.objectives[2].kind=="kill" then
+        count=count+1
+        if count>t.tripPickupLimit then return end
+        local x,y=f.remainingPoints[1],f.remainingPoints[2]
+        local xy,yx=leg(x,y)+leg(y,f),leg(y,x)+leg(x,f)
+        local split=via(pos,f)+math.min(leg(f,x)+xy,leg(f,y)+yx)
+        local joint=leg(pos,f)+math.min(via(f,x)+xy,via(f,y)+yx)
+        local gain=split-joint-math.max(credit(a),credit(b))
+        if split<math.huge and joint<math.huge and (not best or gain>saved
+            or gain==saved and f.questId<best.questId) then best,saved=f,gain end
+      end
+    end
+    if best then return choose(best,lead,saved,t.tacticalDetourSeconds) end
+    return
+  end
+  if #fields == 3 and #rewards == 0 and lead.kind == "Interact" and simpleMessage(lead,1) then
+    -- Two collections end at the same giver. Price the detour via
+    -- each site through the delivery and back to their reward.
+    local a,b
+    for _,f in ipairs(fields) do
+      if f ~= lead then
+        if f.kind ~= "Collect" or #f.remainingPoints ~= 1 then return end
+        if not a then a=f else b=f end
+      end
+    end
+    local pay = a.remainingPoints[1]
+    if not samePoint(pay,b.remainingPoints[1]) then return end
+    local pickup
+    for _,f in pairs(facts) do
+      if samePoint(f,lead) and offer(f) and #f.remainingPoints == 2 and samePoint(f,f.remainingPoints[2])
+          and #(f.quest.objectives or {})==1 and f.quest.objectives[1].kind=="collect" then
+        if pickup then return end
+        pickup = f
+      end
+    end
+    if not pickup then return end
+    local site = pickup.remainingPoints[1]
+    local function route(x,y,z) return leg(lead,x)+leg(x,y)+leg(y,z)+leg(z,pay) end
+    local split = leg(pos,lead)+math.min(route(a,b,site),route(a,site,b),route(b,a,site),
+      route(b,site,a),route(site,a,b),route(site,b,a))
+    local function before(from,x,y)
+      return leg(from,x)+leg(x,lead)+math.min(leg(lead,site)+leg(site,y)+leg(y,pay),
+        leg(lead,y)+leg(y,site)+leg(site,pay))
+    end
+    -- One short message can also use this approach. Include the
+    -- walk back to the hub if it would need a separate outing.
+    if leg(pos,pay)<=t.tacticalDetourSeconds then
+      local best,saved,count=nil,nil,0
+      for _,g in pairs(facts) do
+        if offer(g) and g.travelMethod=="ground" and g.travel<lead.travel then
+          local dest = simpleMessage(g,2)
+          if dest then
+            count=count+1
+            if count>t.tripPickupLimit then return end
+            local old=split+direct(pay,g)+direct(g,dest)+direct(dest,pay)
+            local joint=leg(pos,g)+leg(g,dest)+math.min(before(dest,a,b),before(dest,b,a))
+            local gain=old-joint
+            if old<math.huge and joint<math.huge and (not best or gain>saved
+                or gain==saved and g.questId<best.questId) then best,saved=g,gain end
+          end
+        end
+      end
+      if best then return choose(best,lead,saved) end
+    end
+    local first,second=before(pos,a,b),before(pos,b,a)
+    local pick = (first<second or first==second and a.questId<b.questId) and a or b
+    return choose(pick,lead,split-math.min(first,second),t.turnInReturnSweepMinSavingsSeconds)
+  end
+  if lead.kind=="Collect" and #rewards==1 and #fields>=2 and credit(rewards[1])==0 then
+    local pay = lead.remainingPoints[#lead.remainingPoints]
+    local single,group
+    for _,f in ipairs(fields) do
+      if f ~= lead then
+        if f.kind=="Collect" and #f.remainingPoints==1 and samePoint(pay,f.remainingPoints[1]) then
+          single=f
+        elseif #f.remainingPoints==3 then
+          group=f
+        end
+      end
+    end
+    if not single or single.travel <= t.carryPickupSeconds then return end
+    if #fields==2 and #lead.remainingPoints==3 and leg(pos,pay) <= t.protectedPickupDetourSeconds then
+      -- A second quest has all of its tasks at the isolated field.
+      -- Take it before the trip out there, while passing its giver.
+      local best,saved,count=nil,nil,0
+      for _,f in pairs(facts) do
+        if offer(f) and f.travelMethod=="ground" and f.travel <= t.carryPickupSeconds
+            and #f.remainingPoints==4 and samePoint(f,f.remainingPoints[4]) then
+          count = count+1
+          if count>t.tripPickupLimit then return end
+          local x,y,z = f.remainingPoints[1],f.remainingPoints[2],f.remainingPoints[3]
+          if leg(single,x)<=t.tacticalDetourSeconds and leg(single,y)<=t.tacticalDetourSeconds
+              and leg(single,z)<=t.tacticalDetourSeconds then
+            local separate = direct(pos,single)+direct(single,f)+direct(f,x)
+            local joint = leg(pos,f)+leg(f,single)+leg(single,x)
+            local gain = separate-joint
+            if separate < math.huge and joint < math.huge and (not best or gain>saved
+                or gain==saved and f.questId<best.questId) then best,saved=f,gain end
+          end
+        end
+      end
+      if best then return choose(best,lead,saved) end
+    elseif #fields==3 and group and #lead.remainingPoints <= 3 and group.travel > t.carryPickupSeconds then
+      if leg(group,single) <= t.tacticalDetourSeconds and leg(single,group.remainingPoints[1])<=t.tacticalDetourSeconds
+          and leg(single,group.remainingPoints[2])<=t.tacticalDetourSeconds then
+        -- Both collections return to the same NPC. Price a second
+        -- visit to that NPC against finishing the scattered sites
+        -- before the shared field. Try both remaining site orders.
+        local path = lead.remainingPoints
+        local function finish(exit)
+          if #path==1 then return leg(lead,exit) end
+          if #path==2 then return leg(lead,path[1])+leg(path[1],exit) end
+          local a,b=path[1],path[2]
+          return math.min(leg(lead,a)+leg(a,b)+leg(b,exit), leg(lead,b)+leg(b,a)+leg(a,exit))
+        end
+        local split=direct(pos,group)+direct(pay,lead)+finish(pay)
+        local joint=leg(pos,lead)+finish(group)
+        local gain=split-joint
+        return choose(lead,group,gain)
+      end
+    end
+  end
+end
+
 -- Compare complete local trips before starting a new pass. Only the lead
 -- can be a pickup. All other work must already be available in the log.
 function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidates, credit, protected)
@@ -15244,6 +15555,8 @@ function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidat
     -- A second unfinished objective can change after the first kill.
     -- Require the full field-trip margin before splitting this work.
     if #best.remainingPoints > 1 and gain < t.outingFieldMinSavingsSeconds then return end
+    if ctx.priceVisits and ctx.combatBids and lead.logEntry and #jobs >= 3
+        and schedule.finishChainFirst(lead,best,jobs,pos,ctx,leg) then return end
   end
   if best then
     best.finishCamp, best.outingKind = true, "terrainTrip"
@@ -20485,6 +20798,10 @@ while #ordered < maxSteps and #candidates > 0 do
     end
     if not first and ctx.priceVisits and ctx.combatBids then
       first = schedule.visitExit(facts[bestId], facts, pos, ctx, logCapacityAllows,
+        exclusiveBlocked, candidateSet, curFreeLocal, turnInStalenessCredit, turnInBlockProtected)
+    end
+    if not first and ctx.priceVisits and ctx.combatBids then
+      first = schedule.sharedApproach(facts[bestId], facts, pos, ctx, logCapacityAllows,
         exclusiveBlocked, candidateSet, curFreeLocal, turnInStalenessCredit, turnInBlockProtected)
     end
     if first and not exclusiveBlocked(first) then
