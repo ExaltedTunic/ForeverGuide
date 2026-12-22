@@ -35,7 +35,13 @@ end
 assert(offer({f}))
 f.bridgeValue = 10000
 assert(not offer({f}))
-f.bridgeValue = 0
+-- The follow-up's XP only pays once its own travel is covered.
+f.bridgeTime = 6000
+assert(offer({f}))
+-- A poor follow-up cannot spoil a profitable standalone reward.
+f.xpValue = 10000
+assert(not offer({f}))
+f.xpValue, f.bridgeTime, f.bridgeValue = 200, nil, 0
 first.stepKind = "TurnIn"
 assert(not offer({f}))
 first.stepKind = "Accept"

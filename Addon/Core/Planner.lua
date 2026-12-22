@@ -4558,6 +4558,8 @@ for _, fact in ipairs(ordered) do
     else
       why = "Pinned by you."
     end
+  elseif fact.outingKind == "beforeDelivery" then
+    why = "Finish the nearby work before leaving for " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "fieldUnlock" then
     why = "Finish this quest to unlock another objective near " .. quests[fact.circuitQuestId].name .. "."
   elseif fact.outingKind == "outboundMessage" then
@@ -7674,6 +7676,7 @@ for _, qid in ipairs(eligibleIds) do
           travelPenalty = travelPenalty,
           xpValue = xpValue,
           bridgeValue = bridge.value,
+          bridgeTime = bridge.time,
           cluster = quest.cluster_id or "none",
           trivial = trivial and not gameReady,
           travelMethod = travelMethod,
@@ -9750,7 +9753,7 @@ local function carryJob(f)
     and not (f.logEntry and f.logEntry.isFailed)
 end
 
-local function carryPrice(ctx, memo, allowTransit)
+local function carryPrice(ctx, memo, allowTransit, world)
   local s,t = ctx.snapshot,ctx.tuning
   local router = FG.TravelRouter
   local view = {player=s.player,flightPaths=ctx.flightPaths,knownSpells=s.knownSpells,
@@ -9758,7 +9761,7 @@ local function carryPrice(ctx, memo, allowTransit)
   local function price(a,b)
     if samePoint(a,b) then return 0 end
     if memo and memo[a] and memo[a][b] then return memo[a][b] end
-    local secs,mode,fx,risk = router.PriceLeg(a,b,view,ctx.data,t)
+    local secs,mode,fx,risk = router.PriceLeg(a,b,view,world or ctx.data,t)
     if not secs or fx or (risk or 0)~=0 or (mode~="ground" and mode~="flight" and mode~="boat"
         and not (allowTransit and mode=="portal")) then
       secs = math.huge
@@ -14420,6 +14423,68 @@ function schedule.contained(f,allowHearth)
   return true
 end
 
+-- A message can outrank field work solely because the latter is
+-- orange. Before leaving, compare the two active jobs including the
+-- remaining objective and reward. A scheduled pickup is never used
+-- as evidence of progress or an extra slot.
+function schedule.beforeDelivery(lead, facts, pos, ctx, blocked, protected)
+  local s, t = ctx.snapshot, ctx.tuning
+  local log = s.questLog
+  if not log or #log ~= 2 or s.questLogStatus ~= "trusted" or not s.hearthWasRead
+      or ctx.hasClassShortcuts or not pos.zoneId or not pos.x or not pos.y
+      or not carryJob(lead) or not lead.logEntry or lead.zoneId == pos.zoneId
+      or lead.quest.is_group or lead.quest.class_ids or blocked(lead)
+      or lead.kind ~= "Interact" or not lead.remainingPoints or #lead.remainingPoints ~= 1
+      or not samePoint(lead, lead.remainingPoints[1]) or earnsLevel(lead, s.player) then return end
+
+  local id = log[1].questId
+  if id == lead.questId then id = log[2].questId end
+  local f = facts[id]
+  if not carryJob(f) or not f.logEntry or f.logEntry.readyToTurnIn or blocked(f)
+      or f.quest.is_group or f.quest.class_ids or f.dropReserve or not f.isField
+      or f.zoneId ~= pos.zoneId or f.travelMethod ~= "ground"
+      or not f.remainingPoints or #f.remainingPoints < 1 or #f.remainingPoints > 2 then return end
+  local reward = f.remainingPoints[#f.remainingPoints]
+  if not reward.x or not reward.y or reward.dungeonId
+      or reward.zoneId ~= (f.quest.turnin_zone_id or f.quest.zone_id)
+      or reward.x ~= f.quest.turnin_x or reward.y ~= f.quest.turnin_y then return end
+
+  -- Give the separate trips every possible hearth. Require the
+  -- combined trip to win with normal travel and no risk surcharge.
+  local leg, direct = carryPrice(ctx, {}, true, ctx.data.terrainWorld)
+  local together, split, threshold
+  if reward.zoneId == pos.zoneId then
+    -- Both orders traverse the same field stops. Check their access
+    -- and cancel that cost. Give the delivery-first order a free exit
+    -- from the local reward, as in finishLocal.
+    local prev = f
+    for _, point in ipairs(f.remainingPoints) do
+      if point.zoneId ~= pos.zoneId or point.dungeonId or not point.x or not point.y
+          or leg(prev, point) == math.huge then return end
+      prev = point
+    end
+    together = leg(pos, f) + leg(reward, lead)
+    split = direct(pos, lead) + direct(lead, f)
+    threshold = t.outingFieldMinSavingsSeconds
+  elseif reward.zoneId == lead.zoneId and #f.remainingPoints == 1 and f.kind == "Collect"
+      and not protected and not ctx.carryTrip and not ctx.tripSchedule then
+    -- Both rewards are across the border. Compare to the same endpoint
+    -- and only advance a collection without a vendor or combat source.
+    local o = (f.quest.objectives or {})[f.objectiveIndex]
+    if not o or o.kind ~= "collect" or o.target_npc_id or o.source_quest_id
+        or o.verb == "buy" or lead.travel < t.outingRegionMinSavingsSeconds then return end
+    together = leg(pos, f) + leg(f, lead) + leg(lead, reward)
+    split = direct(pos, lead) + direct(lead, f) + direct(f, reward)
+    threshold = t.outingRegionMinSavingsSeconds
+  else
+    return
+  end
+  if split < math.huge and split - together >= threshold then
+    f.finishCamp, f.outingKind = true, "beforeDelivery"
+    return circuitChoice(f, lead, split - together)
+  end
+end
+
 -- Compare complete local trips before starting a new pass. Only the lead
 -- can be a pickup. All other work must already be available in the log.
 function schedule.terrainTrip(lead, facts, pos, ctx, capacity, blocked, candidates, credit)
@@ -18674,6 +18739,17 @@ local function tierOf(fact, localOrigin, nearLocalArg, nearPartnerArg, blockActi
     and (nearFieldYards == nil
       or (refYards ~= nil and refYards <= nearFieldYards))
   local deferExitBreadcrumb = fact.isExitBreadcrumb
+  -- In a priced visit, a long trip out and back competes with other
+  -- departures even when its reward is at the giver. Held field work
+  -- and short excursions keep their ordinary priority.
+  if ctx.forecastVisits and fact.kind == "Accept" and not fact.isClassMilestone
+      and not fact.quest.dungeon_id and fact.zoneId == fact.quest.turnin_zone_id
+      and fact.remainingTravel and tuning.carryMinLegSeconds
+      and fact.remainingTravel >= tuning.carryMinLegSeconds then
+    for _, point in ipairs(fact.remainingPoints or {}) do
+      if point.zoneId ~= fact.zoneId then deferExitBreadcrumb = true break end
+    end
+  end
   if deferExitBreadcrumb and fact.kind == "TurnIn"
       and refPos ~= nil and fact.zoneId ~= nil
       and fact.zoneId == refPos.zoneId then
@@ -19352,13 +19428,19 @@ while #ordered < maxSteps and #candidates > 0 do
       if localMethod == "hearth" then
         cost = cost + hearthAbandonPenaltyFor(fact, tier)
       end
-      if fact.kind == "Accept"
-          and fact.remainingFrom ~= nil
-          and fact.remainingPoints ~= nil
-          and #fact.remainingPoints > 0
-          and fact.remainingPoints[#fact.remainingPoints].zoneId
-            ~= fact.remainingFrom.zoneId then
-        cost = cost + (fact.remainingTravel or 0)
+      if fact.kind == "Accept" and fact.remainingFrom and fact.remainingPoints then
+        -- A local reward can hide a trip across several zones. In solo
+        -- play inspect every intervening stop. The itinerary already
+        -- prices the return, so charge it only once.
+        local points = fact.remainingPoints
+        local origin = fact.remainingFrom.zoneId
+        local charge = #points > 0 and points[#points].zoneId ~= origin
+        if not charge and not partner then
+          for i = 1, #points - 1 do
+            if points[i].zoneId ~= origin then charge = true break end
+          end
+        end
+        if charge then cost = cost + (fact.remainingTravel or 0) end
       end
       if fact.kind == "TurnIn" and blockActive
           and turnInLeavesBlock(fact, pos) then
@@ -19559,7 +19641,10 @@ while #ordered < maxSteps and #candidates > 0 do
       and not logTight and not dingTurnInActive
       and not pinnedSet[bestId] then
     local first
-    if not next(pinnedSet) then
+    if not partner and not next(pinnedSet) then
+      first = schedule.beforeDelivery(facts[bestId], facts, pos, ctx, exclusiveBlocked, turnInBlockProtected)
+    end
+    if not first and not next(pinnedSet) then
       first = fieldTrip(facts[bestId], facts, pos, ctx, partner, partnerRoutePos,
         partnerLogMap, enterPartnerCtx, exitPartnerCtx, logCapacityAllows, exclusiveBlocked)
     end

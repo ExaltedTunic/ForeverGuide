@@ -211,5 +211,54 @@ check(a[1].questId == 575 and a[1].stepKind == "Accept",
   "pick up the fifth job before flying north from Booty Bay")
 check(replan(snaps[1], function(_,t) t.outingRegionMinSavingsSeconds=10000 end).questId ~= 575,
   "keep the protected departure if a second crossing is cheap")
+-- Both rewards are in Moonglade. Flying out before the Silithus
+-- collection forces a second trip across Kalimdor.
+a, snaps, s, seconds = play(4,58,59127,1377,81.87,18.93,{5527,6844},{},{1126,1125,1124,6762})
+check(a[1].questId == 5527 and a[1].stepKind == "Collect" and a[1].circuitQuestId == 6844
+  and a[1].circuitSaving >= 300, "collect the reliquary on the first Silithus pass")
+check(a[2].zoneId == 493 and a[3].zoneId == 493 and a[4].zoneId == 493
+  and s.completed[5527] and s.completed[6844] and #s.log == 0, "one trip home for both rewards")
+check(replan(snaps[1], function(x) x.pinnedStops = {6844} end).questId == 6844,
+  "a pinned delivery outranks the collection")
+check(replan(snaps[1], function(x) x.player.xp = x.player.xpMax-1 end).questId == 6844,
+  "do not postpone a delivery that earns the next level")
+check(replan(snaps[1], function(x) x.hearthWasRead = false end).questId == 6844,
+  "require a known hearth state before comparing the two trips")
+check(replan(snaps[1], function(_, t) t.outingRegionMinSavingsSeconds = 10000 end).questId == 6844,
+  "respect the minimum saving for a shared return")
+
+-- A short flight to Wetlands used to interrupt a two-objective hunt.
+a, snaps, s, seconds = play(5,27,34663,267,51.19,66.45,{536,98459},{631})
+check(a[1].questId == 536 and a[1].circuitQuestId == 98459 and a[2].questId == 536
+  and a[3].questId == 536 and a[3].stepKind == "TurnIn", "finish both Hillsbrad objectives before flying")
+check(a[4].zoneId == 11 and a[5].zoneId == 11 and #s.log == 0 and s.completed[98459],
+  "deliver in Wetlands without a flight back")
+check(replan(snaps[1], function(_, t) t.outingFieldMinSavingsSeconds = 10000 end).questId == 98459,
+  "keep the original order if the local saving is too small")
+
+-- Dry Times starts and ends in Lakeshire, but its intervening stops
+-- require a risky detour without flights. Isolate the first greedy pick.
+a, snaps = play(1,16,10209,44,23.4,45.5,{},{116,92,129,3741},{125})
+local function noFlights(x, t)
+  x.flightPaths, x.hearthAvailable, x.hearthCooldownSeconds = {}, false, 690
+  t.horizonMaxNextSteps = 0
+end
+check(replan(snaps[1], noFlights).questId == 129, "include danger between pickup and reward")
+local pinned = replan(snaps[1], function(x,t) noFlights(x,t) x.pinnedStops = {116} end)
+check(pinned.questId == 116 and pinned.penaltySeconds > 0, "leave the risky pickup available to pin")
+-- These Dustwallow pickups share a hub. One leads to Theramore. The
+-- other goes across the sea for an item and returns to the giver.
+local _, driver = setup(41,31368,15,41.01,75.73,{},
+  {1252,1258,1259,1260,1448,212,1691,1707,1135,1175,1453,1396,710,595,605,600,209},
+  {1204,1282,1302})
+driver:current()
+local function boardPick(limit)
+  return replan(driver.init.lastSnapshot, function(x,t)
+    x.committedHorizon = {currentStep={questId=1252, stepKind="Accept"}}
+    if limit then t.carryMinLegSeconds = limit end
+  end)
+end
+check(boardPick().questId == 1252, "finish the local message before the overseas return trip")
+check(boardPick(10000).questId == 1258, "keep the ordinary priority below the departure threshold")
 print("Trip gaps", passed, failed)
 assert(failed == 0)

@@ -13,7 +13,7 @@ This repository contains source code. The game needs the generated quest and tra
 
 ### Terrain navigation
 
-Version 0.4.0 can build a standalone copy of the walking engine and maps from [Polestar Nav 0.5.1](https://github.com/Polestar-Guides/polestar/releases/tag/v0.5.1). You can use it without installing Polestar or playing with a partner. A regular build still works without the mesh.
+ForeverGuide can build a standalone copy of the walking engine and maps from [Polestar Nav 0.5.1](https://github.com/Polestar-Guides/polestar/releases/tag/v0.5.1). You can use it without installing Polestar or playing with a partner. A regular build still works without the mesh.
 
 For the most coverage, first build the ordinary travel package as above, then collect a strict simulated journey. The following example uses a solo Alliance Hunter and a measured pace of 60 seconds per kill at optional camps. Save the following as `build/hunter.json` and substitute your own pace if known.
 
@@ -38,7 +38,7 @@ The planner compares distant offers on a common estimate so patchy map coverage 
 
 From level 41, you can ask the guide to compare quest trips with staying at a mob camp until the next level. Measure how many seconds you spend per kill, including movement between enemies, respawns and recovery. For example, if you earn 10 kills in 10 minutes, enter `/fg camps 60`. Use `/fg camps off` to resume quest-only routing. The setting lasts until logout or a UI reload.
 
-The guide displays the target, coordinates and XP remaining. It waits for actual XP updates. It never performs combat. Camps need the map exports, a trusted empty quest log and confirmed solo play. They pause in a group and respect pins. Leave the feature off if local mobs are crowded, dangerous or inaccessible.
+The guide compares your camp pace against the better XP rate from the first quest alone or its chain, including time spent on follow-ups. The guide displays the target, coordinates and XP remaining. It waits for actual XP updates. It never performs combat. Camps need the map exports, a trusted empty quest log and confirmed solo play. They pause in a group and respect pins. Leave the feature off if local mobs are crowded, dangerous or inaccessible.
 
 ### Local import
 

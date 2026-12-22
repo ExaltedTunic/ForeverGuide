@@ -30,20 +30,22 @@ local function targets(data, level)
   return levels[level] or {}
 end
 
--- Favor the competing quest. Include the complete reward, its bridge
--- credit and all projected fights even if another objective shares kills.
+-- Favor the competing quest. Include all projected fights even if
+-- another objective can share kills. Compare cashing out and continuing.
 local function questRate(f, level)
   if not f or not f.quest.xp_known or not f.completion or not f.travel
       or not f.remainingTravel or f.unconfirmed or f.quest.is_group
       or f.quest.class_id or f.quest.dungeon_id then return math.huge end
-  local xp = (f.xpValue or 0) + (f.bridgeValue or 0)
+  local xp = f.xpValue or 0
   for _, o in ipairs(f.quest.objectives or {}) do
     local n = FG.Eligibility.SoloFights(o, o.count or 0, "classic")
     if n then xp = xp + n * FG.Eligibility.SoloKillXp(level, o.mob_max_level) end
   end
   local price = f.travel + f.remainingTravel + f.completion
   if price <= 0 then return math.huge end
-  return xp / price
+  -- Stopping at the first reward is still an option. If the chain
+  -- earns credit, pay its discounted time on the same basis.
+  return math.max(xp / price, (xp + (f.bridgeValue or 0)) / (price + (f.bridgeTime or 0)))
 end
 
 function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)

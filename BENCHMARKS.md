@@ -149,3 +149,40 @@ The comparison keeps 295 complete shared quests with 948 matching actions and id
 | ForeverGuide 0.4.0 | 13:08:09 | 6:08:02 | 10:31:29 | 29:47:40 | 52 |
 
 The matched gap narrowed from 29.71% to **29.24%**, saving 6m 35s. Between-zone travel improved while within-zone travel grew by 6m 41s. Fixed level-40 travel, all compatible flights, no hearthstone and the removal of unmatched steps make this a test of ordering only. No matched live or full 1–60 RestedXP timing is available. The earlier 66-crossing figure used a different set of actions.
+
+## ForeverGuide 0.4.1 sequencing results
+
+The solo Night Elf Hunter simulation reached 60 **46m 24s sooner on extended inputs** and **30m 11s sooner on public inputs**. Quest-zone changes fell from 279 to 236 and from 271 to 241, respectively. The extended route spent 8h 30m 45s less traveling. Much of that time went into extra camp kills.
+
+### Trip decisions
+
+* In Hillsbrad at 27 the extended run finished both objectives of Down the Coast and collected its reward before delivering a message to Wetlands. That removed a flight back to Hillsbrad and another flight out.
+* In Dustwallow at 41 the Hunter took Lieutenant Paval Reethe first in both worlds. The competing pickup had a local reward but required collecting an item across the sea. Solo ordering now counts intermediate zones even when pickup and reward coincide. Long return trips compete with other departures when the planner can price a future visit.
+* In a separate level 58 test the Hunter held A Reliquary of Purity and Umber, Archivist. The planner collected the item in Silithus before returning to Moonglade for both rewards. The full 0.4.1 routes did not use that pair.
+
+The new comparison uses two active quests already in the log. It prices directed travel, gives the delivery-first order the best possible hearth on each crossing and requires the combined order to win without a hearth. It selects only the next action. It respects pins, commitments, a delivery that earns the next level and partner routing. Run `lua tools/test_trip_gaps.lua` and `lua tools/test_camps.lua` for the reduced tests.
+
+### Strict solo replay
+
+Use the same 0.4.0 terrain files for both versions, with public table `88b51b6c1c32baa9` or extended table `5815248b1e7af19d`. Save `{"character":"NightElfHunter","combat":"classic","campSeconds":60}` as `build/camps.json`. From each build run `lua tools/sim_progression.lua --journey build/run.json strict 60 build/camps.json`. The control is commit `6ef419f`. These runs use Classic combat, 1× XP, no rested bonus or riding and optional camps priced at 60 seconds per kill. All four runs reached 60 without recovery. Times are hours, minutes and seconds rounded from the underlying clocks.
+
+| Build | 1–41 | 1–60 | Travel | Quest-zone changes | All transitions | Immediate returns | Single-quest returns | Flight legs | Turn-ins | Camp kills | Priced walks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended 0.4.0 | 56:08:04 | 152:15:35 | 87:05:52 | 279 | 667 | 72 | 36 | 386 | 985 | 1,820 | 2,439 / 2,906 |
+| Extended 0.4.1 | 55:40:27 | 151:29:10 | 78:35:06 | 236 | 546 | 53 | 23 | 304 | 958 | 2,357 | 2,251 / 2,767 |
+| Public 0.4.0 | 57:26:10 | 156:16:19 | 89:14:57 | 271 | 651 | 73 | 36 | 362 | 994 | 1,987 | 2,310 / 2,918 |
+| Public 0.4.1 | 57:17:53 | 155:46:08 | 82:23:47 | 241 | 556 | 66 | 33 | 303 | 965 | 2,398 | 2,213 / 2,808 |
+
+An immediate return is a sequence of quest visits A → B → A. A single-quest return has only one distinct quest in B. Some returns are required. All transitions include intermediate travel zones.
+
+### What the savings cost
+
+Camps remain optional and solo only. The comparison used to give a quest credit for the XP of its follow-ups without their time. It now takes the better XP rate of the first reward alone and the chain including discounted follow-up time. Quest and kill XP rules, travel prices and the camp pace stayed fixed.
+
+The extended run did 27 fewer quests and 537 more camp kills, adding 8h 57m of camp time. The public run did 29 fewer quests and 411 more camp kills, adding 6h 51m. The different quest mix also reduced time spent on quest objectives. The net gains were 0.51% and 0.32%. The largest temporary delays were 2m 02s at level 17 on extended inputs and 41m 10s at level 48 on public inputs. The public route was ahead again at 49.
+
+A separate public replay with camps disabled reached 41 in 57:17:53, down from 57:26:10, with 99 quest-zone changes instead of 101. No full quest-only run to 60 is claimed. Both the camp pace and the available work affect the result. Missing terrain measurements, drop variance and player execution can outweigh these small time differences.
+
+### RestedXP comparison
+
+The evaluation through 41 kept 295 quests and 948 matching actions on the same evaluation-only terrain table as 0.4.0. Both ForeverGuide orders took **29:47:40** with 52 quest-zone changes. RestedXP took **23:03:15** with 37. The measured gap remains **29.24%**. The comparison excludes unmatched actions and the level 58 trip. No live or full 1–60 RestedXP time was available.
