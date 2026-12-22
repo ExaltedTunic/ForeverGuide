@@ -2,7 +2,7 @@
 ## Title: ForeverGuide
 ## Notes: Adaptive quest planner and duo sync navigator for WoW Forever 1-60
 ## Author: ExaltedTunic
-## Version: 0.4.4
+## Version: 0.4.5
 ## SavedVariables: ForeverGuideDB
 ## SavedVariablesPerCharacter: ForeverGuideCharDB
 ## OptionalDeps: EllesmereUI

@@ -477,3 +477,64 @@ On the current frozen set the remaining deficit is 4h 22m 38s. Stranglethorn rec
 All windows reached CP-SAT optimality under their local constraints. Window boundaries change with the sequence and exclude flights. The solver can miss an entire flight detour and can suggest an order that loses time in the next visit. The potential is useful for prioritizing investigation. It cannot be added to the measured gains.
 
 Use the strict solo, camp and audit commands in the earlier reproduction sections with these terrain versions. Run `tools/compare_trips.lua` with matching quest-only reports and the local reference projection. Include the 0.4.2 report first to reproduce the previous set. Tests passed across 149 progression, 85 trip, 27 field, 32 local-return and 21 Python checks, plus the other Lua suites and both install packages.
+
+## 0.4.5 visit sequencing
+
+Against 0.4.4 (`6d36e31`), the solo Night Elf Hunter reached level 41 **21m 22s earlier on extended inputs** and **8m 00s earlier on public inputs**. Both gains held to 60. Travel accounts for the entire improvement. The number of quest-zone changes, intermediate transitions, flights, hearth uses, quest fights and camp kills stayed the same in each pair.
+
+### Strict journeys
+
+| Inputs | Version | Time to 41 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.4 | 53:11:20 | 33:27:21 | 84 | 137 | 22 | 533 | 2624 | 0 | 1255 / 1428 |
+| Extended | 0.4.5 | 52:49:58 | 33:05:59 | 84 | 137 | 22 | 533 | 2624 | 0 | 1244 / 1426 |
+| Public | 0.4.4 | 55:42:30 | 37:07:12 | 94 | 181 | 26 | 522 | 2466 | 0 | 1152 / 1438 |
+| Public | 0.4.5 | 55:34:30 | 36:59:12 | 94 | 181 | 26 | 522 | 2466 | 0 | 1150 / 1437 |
+
+| Inputs | Version | Time to 60 | Travel | Quest-zone changes | All transitions | A → B → A | Turn-ins | Quest fights | Camp kills | Priced walks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.4 | 150:04:49 | 79:10:39 | 238 | 548 | 58 | 978 | 4303 | 2205 | 2359 / 2802 |
+| Extended | 0.4.5 | 149:43:28 | 78:49:18 | 238 | 548 | 58 | 978 | 4303 | 2205 | 2348 / 2800 |
+| Public | 0.4.4 | 151:10:05 | 79:35:34 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2149 / 2726 |
+| Public | 0.4.5 | 151:02:05 | 79:27:34 | 235 | 545 | 59 | 951 | 4105 | 2331 | 2147 / 2725 |
+
+Time is hours, minutes and seconds. Deltas use the unrounded clocks. All transitions include transit zones. A → B → A counts immediate quest-zone returns. The last column shows terrain hits over requested walks. Ordinary estimates fill gaps in the directed walking table.
+
+Both builds used the same world data as their controls. Terrain versions were `389fb0b45fc8e6ae` for extended and `d416850fbd81891f` for public. Each run used Classic combat, 1× XP, no rested bonus, no mount and no assumed item starters. Camps were disabled through 41 in the audit and allowed at 60 seconds per solo kill in the full runs. The full runs reproduced the corresponding audit actions through 41 exactly. All four reached their targets with zero recoveries and no coverage fill.
+
+Every pair had identical action counts by quest, action kind, objective index and position. Earlier or later combat changed modeled kill and drop XP by a combined −10 XP through 41 on extended inputs. The final order differences were at action 1442 for extended and 1049 for public.
+
+### Where the time went
+
+| Visit | Change in the live planner | Extended saving | Public saving |
+| --- | --- | ---: | ---: |
+| Teldrassil, level 7 | Take a message before using the hearth when the recipient lies between two confirmed rewards. The public run had only one. | 6m 01.6s | 0 |
+| Darkshore, levels 10–11 | Price both hand-ins through the next giver. Pick up two village jobs before leaving on a round trip when they share the return. | 4m 08.0s | 5m 27.1s |
+| Desolace, levels 30–31 | Keep the local delivery and field work together. Finish a collection before heading to a reward when an eligible follow-up returns to that same point. | 5m 40.4s | 2m 33.0s |
+| Desolace, level 36 | Reverse the two hand-ins when the directed approach and onward pickup favor the farther one first. | 5m 31.6s | 0 |
+
+The first version of the Desolace check started the field trip before a neighboring collection that already returned to town. The full extended replay lost 3m 39s against the final order there. The added guard leaves competing local returns to the ordinary planner. The decisions use quest facts and travel prices without a zone or quest ID list. They apply to the existing solo Alliance Hunter pricing profile through level 40 with terrain data. The planner commits one action and checks the log again. Partner routing and camp policy are unchanged.
+
+### Shared quest comparison through 41
+
+The local RestedXP projection and both ForeverGuide orders share 305 complete quests and 980 actions. The comparison uses a level 40 travel snapshot, all compatible flights, no hearth, no risk surcharge and the same quest work model. It measures ordering on shared work. It cannot establish live leveling speed or a level 60 result against RestedXP.
+
+| Pricing | RestedXP | 0.4.4 | 0.4.5 | Gap before | Gap after | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen | 24:25:44 | 28:48:21 | 28:39:37 | 17.92% | 17.32% | 8m 45s |
+| Expanded evaluation | 24:25:29 | 28:37:09 | 28:27:51 | 17.17% | 16.54% | 9m 18s |
+
+The frozen comparison uses `4684a75631d34c03`. The expanded evaluation uses `f867d260de918a50` and prices 1,590 of 1,783 requested walks from terrain. Matched quest-zone changes stayed at 49 against 43 for the reference. All matched gains came from travel within zones. The remaining frozen difference is 4h 13m 53s. The three largest deficits by destination are Stranglethorn Vale (41m 20s), Wetlands (39m 41s) and Riverglades (36m 58s).
+
+### Visit review and regression checks
+
+| Inputs | Version | Earlier pickup opportunities | Suspect returns | Windows | Shorter orders | Estimated walking potential |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Extended | 0.4.4 | 54 | 4 | 242 | 90 | 44m 26s |
+| Extended | 0.4.5 | 51 | 2 | 241 | 89 | 34m 29s |
+| Public | 0.4.4 | 57 | 6 | 248 | 84 | 50m 01s |
+| Public | 0.4.5 | 55 | 5 | 248 | 84 | 44m 39s |
+
+CP-SAT solved each bounded window to optimality under its local constraints. The windows exclude flights, can shift with the route and cannot predict downstream costs. These estimates are separate from measured savings. For example, changing the order around an escort looked cheaper locally but slowed the longer replay.
+
+Use the strict solo, camp and audit commands in the reproduction sections above. Run `tools/compare_trips.lua` with the local reference projection and the two extended quest-only reports. All Lua suites passed, including 104 trip checks and 149 progression checks. The 21 Python tests passed. Both installation archives were verified against the replay inputs.

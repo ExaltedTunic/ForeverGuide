@@ -181,8 +181,18 @@ a, snaps, s, seconds = play(17,38,56492,16591,74.17,17.18,{-95988,95059},
   {95957,95975,95121,95118,95983,96063},{94928})
 check(a[1].questId == 95988 and a[4].questId == 95957 and a[4].stepKind == "TurnIn",
   "clear the Riverglades hand-ins before the long delivery")
-check(a[7].questId == 95118 and a[7].stepKind == "Accept" and a[8].questId == 95059,
+check(a[6].questId == 95121 and a[7].questId == 95118 and a[7].stepKind == "Accept",
   "pick up the matching kill objective while passing its giver")
+-- A measured approach can put the shared field before the delivery.
+-- Allow only that specific insertion, with a priced saving and immediate resumption.
+local delivery = a[8].questId == 95059 and 8 or 9
+check(delivery == 8 or (a[8].questId == 95118 and a[8].stepKind == "Kill"
+    and a[8].objectiveIndex == 2 and a[8].circuitQuestId == 95059
+    and (a[8].circuitSaving or 0) >= fg.Tuning.outingFieldMinSavingsSeconds),
+  "only a priced shared kill can advance ahead of the delivery")
+check(a[delivery].questId == 95059 and a[delivery].stepKind == "Interact"
+    and a[delivery+1].questId == 95059 and a[delivery+1].stepKind == "TurnIn",
+  "complete the Riverglades delivery on this pass")
 check(#s.log == 0 and s.completed[95059] and s.completed[95118] and s.completed[95121]
   and s.completed[95975] and seconds < 1700, "finish the Riverglades circuit with all six rewards")
 -- One of the collection targets matches the held kill quest,
@@ -382,5 +392,66 @@ check(replan(visitSnap,function(x) x.pinnedStops={210} end).questId==210,
 plain(visitSnap,function(x) x.player.xp=x.player.xpMax-1 end,"keep the level-earning reward")
 plain(visitSnap,function(x) x.questLogStatus="degraded" end,"verify the log before delaying the return")
 plain(visitSnap,function(x) x.hearthWasRead=false end,"require an observed hearth for both orders")
+
+-- One synthetic ridge makes the nearest hand-in the expensive approach.
+-- The other directions fall back to ordinary ground estimates.
+fg=M.load()
+fg.Terrain.Attach(fg.Data,{schema=1,maps={},walks={
+  [141]={Alliance={}},[148]={Alliance={}},
+  [405]={Alliance={[2824*10001+667]={[3888*10001+2716]=16500*1000000}}}
+}})
+local function tree(held,x)
+  local state,runtime=setup(7,1056,141,x,36.81,held,{99047,490,928,2159,99053},{99046})
+  state.home={zoneId=141,x=58.69,y=44.27}
+  local step=runtime:current()
+  return step,runtime.init.lastSnapshot,runtime.init.committedHorizon
+end
+local message,homeSnap,homePlan=tree({-489,-487,483},37.55)
+check(message.questId==99047 and message.stepKind=="Accept" and message.circuitQuestId==489,
+  "collect the message beside the player before using the stone")
+check(#homePlan.nextSteps==0, "do not spend the stone before a confirmed pickup")
+plain(homeSnap,function(x) x.hearthWasRead=false end,"do not assume the stone was read")
+plain(homeSnap,function(_,t) t.questLogMaxSlots=10 end,"skip the extra message near capacity")
+check(tree({-489,483},37.54).questId==489,"one waiting reward cannot justify the message")
+check(tree({-489,-487,483},37.94).questId==489,"a distant giver cannot interrupt protected work")
+
+local coast,coastSnaps=play(2,10,3689,148,40.3,59.73,{-958,-1001},{955,98025},{953,954})
+check(coast[1].questId==958 and coast[1].circuitQuestId==1001 and coast[2].questId==1001,
+  "avoid doubling back between rewards and the next giver")
+plain(coastSnaps[1],function(x) x.player.xp=x.player.xpMax-1500 end,
+  "the reward pair cannot look through a level change")
+local coastFields=play(5,11,246,148,44.17,36.29,{-956},{957,984,2118,985,2138,4761},{955})
+check(coastFields[2].questId==957 and coastFields[3].circuitQuestId==957
+    and coastFields[3].stepKind=="Accept" and coastFields[4].stepKind=="Accept"
+    and coastFields[5].questId==957 and coastFields[5].stepKind=="Interact",
+  "load both village jobs before starting the long round trip")
+
+local camp=play(2,31,6360,405,66.2,9.63,{},{97284,1438,5741,5561,1439,1440},{1458,1437,1465,1459})
+check(camp[1].questId==97284 and camp[1].circuitQuestId==1438 and camp[2].questId==1438,
+  "keep a field trip and its nearby delivery ahead of the far giver")
+local ridge,ridgeSnaps=play(2,36,64396,405,28.24,6.67,{-6027,-1456},{6132,6134,5501,5943},{5741})
+check(ridge[1].questId==1456 and ridge[1].circuitQuestId==6027 and ridge[2].questId==6027,
+  "charge each directed approach through the onward pickup")
+check(replan(ridgeSnaps[1],function(x) x.pinnedStops={6027} end).questId==6027,
+  "an explicit pin takes precedence over an exit estimate")
+plain(ridgeSnaps[1],function(x) x.questLogStatus="degraded" end, "require a reliable reward pair")
+plain(ridgeSnaps[1],function(_,t) t.outingFieldMinSavingsSeconds=200 end,
+  "small savings cannot overturn the ordinary reward order")
+local shortLoop=play(1,30,35800,405,66.74,10.87,{},{97284,1438,5741,5561,1439,1440,1458},{1437,1465,1453})
+check(shortLoop[1].circuitQuestId~=1438,"a closer round trip can bring us back before departure")
+local function parked(skipChild)
+  local state,runtime=setup(31,12700,405,54.86,26.13,{-97284,1439,186},{1440,5561,97329},{1438,1437,1458,1453,185})
+  if skipChild then state.skipped[1440]=true end
+  runtime.init.committedHorizon={tripSchedule={{questId=186,region="returnHunt",zoneId=33,
+    departure=1453,visit=97329,visitLevel=32,expiry=33,level=30,x=27.8,y=9.6,saving=139,started=state.now-1000}}}
+  local step=runtime:current()
+  return step,runtime.init.committedHorizon
+end
+local gather,heldPlan=parked(false)
+check(gather.questId==1439 and gather.stepKind=="Collect" and gather.circuitQuestId==97284
+    and heldPlan.tripSchedule and heldPlan.tripSchedule[1].questId==186 and #heldPlan.nextSteps==0,
+  "finish the local chain without releasing a reserved hunt in another zone")
+check(parked(true).circuitQuestId~=97284,"a skipped child cannot promise the return")
+
 print("Trip gaps", passed, failed)
 assert(failed == 0)
