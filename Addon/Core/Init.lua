@@ -16,6 +16,7 @@ Init.lastSnapshot = nil
 -- marker is set only on the path that built a candidate.
 Init.lastBuiltStateVersion = nil
 Init.committedHorizon = nil
+Init.campClock = {}
 -- Fix pass 34 (cluster B): the most recent recompute's frontier
 -- and plan exclusion list, retained read-only so /fg why can
 -- explain a quest from the same facts the planner just used.
@@ -1185,6 +1186,8 @@ local function commitCandidate(candidate, now, switchKind)
       pricedSnap.completedGeneration
   end
   Init.committedHorizon = candidate
+  Init.campUntil = candidate.camp and pricedSnap and pricedSnap.campBudget
+    and pricedSnap.timeSeconds + pricedSnap.campBudget or nil
   if candidate.itinerary then
     local cursor = candidate.itinerary
     local old = ForeverGuideCharDB.itinerary or {}
@@ -2198,12 +2201,15 @@ local function recomputeInner(forceHard)
       and not FG.ApiCompat.IsInDungeonInstance() then
     snap.itinerary = ForeverGuideCharDB.itinerary or {}
   end
+  local campBudget = FG.Camps and FG.Camps.Budget(Init.campClock, snap.timeSeconds,
+    Init.committedHorizon and Init.committedHorizon.camp, snap.player.level)
   if Init.campSeconds and not snap.partner and (not session or session.status == "solo")
       and FG.ApiCompat.GetGroupMemberCount and FG.ApiCompat.GetGroupMemberCount() == 0
       and not (FG.ApiCompat.IsPlayerDeadOrGhost and FG.ApiCompat.IsPlayerDeadOrGhost())
       and not FG.ApiCompat.IsInDungeonInstance() then
     snap.campSeconds = Init.campSeconds
     snap.campFallbackOnly = Init.campFallbackOnly
+    snap.campBudget = campBudget
   end
   -- Wave D snapshot fields the State builder does not own: the
   -- planned-only automation setting and the live A8
@@ -2593,6 +2599,10 @@ local function recomputeInner(forceHard)
   -- reads it on the COMMITTED horizon to tell an established
   -- duo plan from a solo plan awaiting establishment.
   candidate.duoPlanned = planSnap.partner ~= nil
+  if candidate.grindAdvice and FG.Camps and FG.Camps.DungeonOption
+      and not candidate.duoPlanned and (not session or session.status == "solo") then
+    candidate.dungeonOption = FG.Camps.DungeonOption(snap, FG.Data, FG.Tuning)
+  end
   -- Dungeon run proposals (A7 intent half): Off plus runIntent
   -- proposes the run and lists its prerequisite pickups, without
   -- collecting outcome quests.
@@ -4729,7 +4739,7 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
       printMsg("Solo camps disabled.")
     elseif seconds and seconds >= FG.Tuning.objectiveSecondsPerKill and seconds <= 600 then
       Init.campSeconds = seconds
-      printMsg("Solo camps enabled for this session. Include recovery and respawns in your seconds per kill.")
+      printMsg("Solo camps enabled. Up to 5% of session time, 10 minutes per level including travel. Count recovery and respawns in your pace.")
     else
       printMsg("Use /fg camps <seconds per kill, 20-600> or /fg camps off.")
       return
@@ -4751,6 +4761,24 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
     if FG.Arrow then FG.Arrow.Toggle() end
   elseif cmd == "compass" then
     if FG.Compass then FG.Compass.Toggle() end
+  elseif cmd == "dungeon" then
+    local previous = Init.lastSnapshot
+    Init.Recompute(true)
+    local fresh = Init.lastSnapshot and Init.lastSnapshot ~= previous
+      and Init.diagLastOutcome ~= "recompute error" and not Init._positionCommitRetry
+      and (not Init.partySession or Init.partySession.status == "solo")
+    local offer = fresh and FG.Camps.DungeonOption(Init.lastSnapshot, FG.Data, FG.Tuning)
+    if not offer then
+      printMsg("No ready dungeon pickup found. See /fg dungeons for all options.")
+    elseif arg == tostring(offer.area) then
+      Init.SetDungeonMode(offer.id, "Pickup")
+      if FG.DungeonPanel and FG.DungeonPanel.ShowQuests then
+        FG.DungeonPanel.ShowQuests(offer.id, offer.questId)
+      end
+      printMsg(offer.directions .. " In /fg dungeons choose Run Dungeon when ready or Off to resume solo.")
+    else
+      printMsg(offer.prompt)
+    end
   elseif cmd == "dungeons" then
     if FG.DungeonPanel then FG.DungeonPanel.Toggle() end
   elseif cmd == "cleanup" then
@@ -4832,7 +4860,7 @@ SlashCmdList["FOREVERGUIDE"] = function(msg)
   elseif cmd == "reset" then
     Init.ResetFramePositions()
   else
-    printMsg("Commands: /fg [show|hide|settings|auto|planned|arrow|compass|camps|deathskip|dungeons|cleanup|sync <name>|solo|record|status|why <quest>|diag|scale <0.8-1.2>|lock|unlock|reset]")
+    printMsg("Commands: /fg [show|hide|settings|auto|planned|arrow|compass|camps|deathskip|dungeon [id]|dungeons|cleanup|sync <name>|solo|record|status|why <quest>|diag|scale <0.8-1.2>|lock|unlock|reset]")
   end
 end
 
@@ -5032,6 +5060,9 @@ local function onUpdate(_, dt)
   posAccum = posAccum + dt
   if posAccum >= 0.2 then
     posAccum = 0
+    if Init.campUntil and FG.ApiCompat.GetTimeSeconds() >= Init.campUntil then
+      Init.Recompute(true)
+    end
     Init.PollPosition()
   end
   tickAccum = tickAccum + dt

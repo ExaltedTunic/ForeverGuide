@@ -407,7 +407,14 @@ static bool triv(const Qu &u, int L) {
       return false;
   return true;
 }
+// Repeated approaches to Wetlands, Western Plaguelands and Swamp of
+// Sorrows. This is a search priority, never an instruction to visit.
+static bool priorityZone(int z) { return z == 11 || z == 28 || z == 8; }
+struct VisitCost {
+  double weight = 0, entry = 0;
+};
 struct Ev {
+  double burden = 0;
   double transfers = 0, field = 0, elapsed = 0;
   int missingXP = 0;
   int fights = 0;
@@ -432,7 +439,7 @@ static int nSh;
 static int nG = 0;
 static VI gid;
 static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18,
-               bool transfers = false) {
+               bool transfers = false, VisitCost area = {}) {
   Ev e;
   w.st.assign(nQ, 0);
   w.od.assign(nQ, 0);
@@ -523,8 +530,14 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18,
     if (P[p].z != lz) {
       if (lz >= 0) {
         e.zch++;
-        if (transfers)
-          e.transfers += TA[1][size_t(previous) * nP + p];
+        if (transfers) {
+          double d = TA[1][size_t(previous) * nP + p];
+          e.transfers += d;
+          if (priorityZone(P[p].z))
+            e.burden += area.entry + area.weight * d;
+          if (priorityZone(lz))
+            e.burden += area.weight * d * 0.5;
+        }
       }
       lz = P[p].z;
     }
@@ -954,13 +967,38 @@ static void polish(VI &path, int limit, int rounds, mt19937 &rng) {
   }
 }
 
+// Delay a pickup until the next payout when the level or the log is
+// the only reason a candidate cannot run. Never cross its own work.
+static Ev deferPickup(VI &x, Wk &w, VisitCost area) {
+  Ev r = eval(x, w, false, 1e18, true, area);
+  for (int attempt = 0; attempt < 5 && (r.why == 2 || r.why == 3); attempt++) {
+    int i = r.bad, j = i + 1, q = x[i] >> 4;
+    if ((x[i] & 15) != 0)
+      break;
+    for (; j < int(x.size()) - 1 && j - i <= 20; j++) {
+      if ((x[j] >> 4) == q)
+        break;
+      if ((x[j] & 15) == 15)
+        break;
+    }
+    if (j >= int(x.size()) - 1 || j - i > 20 || (x[j] >> 4) == q ||
+        (x[j] & 15) != 15)
+      break;
+    if (P[apt(x[i])].z != P[apt(x[j])].z)
+      break;
+    rotate(x.begin() + i, x.begin() + i + 1, x.begin() + j + 1);
+    r = eval(x, w, false, 1e18, true, area);
+  }
+  return r;
+}
 struct VisitScore {
   int heat, crossing;
   double first41;
   double transferWeight = 0, fieldWeight = 0, xpPenalty = 0;
+  VisitCost area{};
   double operator()(const Ev &v) const {
     return v.T + v.zch * crossing + v.early * first41 +
-           v.transfers * transferWeight + v.field * fieldWeight;
+           v.transfers * transferWeight + v.field * fieldWeight + v.burden;
   }
 };
 
@@ -970,7 +1008,8 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
                    const VisitScore &goal) {
   Wk w, trial;
   const bool transfers = goal.transferWeight > 0;
-  Ev e = eval(path, w, true, 1e18, transfers);
+  const bool focused = goal.area.weight > 0;
+  Ev e = eval(path, w, true, 1e18, transfers, goal.area);
   const int n = path.size();
   if (n < 4)
     return;
@@ -1028,9 +1067,17 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
                (fraction < 0.35 ? 1 : pow(2, 14 * (fraction - 0.35)));
       score = price(e);
     }
-    const double temp = goal.heat * pow(transfers ? 0.02 : 0.003, fraction);
-    int v = pick(bounds.size() - 1), a = bounds[v], b = bounds[v + 1],
-        mode = pick(10);
+    const double temp = goal.heat * pow(focused     ? 0.01
+                                        : transfers ? 0.02
+                                                    : 0.003,
+                                        fraction);
+    int v = pick(bounds.size() - 1);
+    // Leave half the draws unrestricted so work on the other side of
+    // the crossing can move too. Bound retries even on a different map.
+    if (focused && pick(4) < 2)
+      for (int k = 0; k < 24 && !priorityZone(z[bounds[v]]); k++)
+        v = pick(bounds.size() - 1);
+    int a = bounds[v], b = bounds[v + 1], mode = pick(10);
     if (a >= b)
       continue;
     const int count = int(bounds.size()) - 1;
@@ -1051,10 +1098,13 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
 
         if (mode < 3) {
           int dir = pick(2) ? 1 : -1;
-          for (int w = v + dir; w >= 0 && w < count && abs(bounds[w] - a) < 600;
+          for (int w = v + dir; w >= 0 && w < count &&
+                                abs(bounds[w] - a) < (focused ? 460 : 600);
                w += dir)
             if (z[bounds[w]] == z[bounds[v]]) {
               gap = bounds[w + pick(2)];
+              if (focused && pick(2))
+                gap = bounds[w] + pick(bounds[w + 1] - bounds[w] + 1);
               break;
             }
           if (gap >= a && gap <= b)
@@ -1180,7 +1230,10 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
     }
     if (x == cur)
       continue;
-    Ev r = eval(x, trial, false, 1e18, transfers);
+    if (focused && mode < 3 && b - a > 40)
+      continue;
+    Ev r = focused ? deferPickup(x, trial, goal.area)
+                   : eval(x, trial, false, 1e18, transfers);
     const bool partial = goal.xpPenalty > 0 && r.why == 11 && r.missingXP > 0 &&
                          r.missingXP < 3000;
     if ((!partial && r.T >= 1e11) || r.fights > limit)
@@ -1384,7 +1437,8 @@ int main(int argc, char **argv) {
       pass = Pass::Pace;
     else if (name == "join" || name == "consolidate" || name == "explore" ||
              name == "windows" || name == "settle" || name == "transfers" ||
-             name == "connections") {
+             name == "connections" || name == "approaches" ||
+             name == "combine" || name == "opening") {
       refine = name;
       if (name != "join")
         CAP = 19;
@@ -1918,10 +1972,17 @@ int main(int argc, char **argv) {
       if (argc == 5)
         bindSweep(B);
     }
-    if (refine == "transfers" || refine == "connections") {
+    if (refine == "transfers" || refine == "connections" ||
+        refine == "approaches" || refine == "combine" || refine == "opening") {
       const bool first = refine == "transfers";
       VisitScore goal = first ? VisitScore{100, 675, 0.5, 0.7, 0.25, 1.2}
                               : VisitScore{45, 730, 0.65, 0.4, 0.2};
+      if (refine == "approaches")
+        goal = {90, 730, 0.6, 0.65, 0.35, 0.65, {0.5, 800}};
+      if (refine == "combine")
+        goal = {52, 540, 0.45, 0.35, 0.23, 0, {0.15, 450}};
+      if (refine == "opening")
+        goal = {80, 650, 1.5, 0.4, 0.23, 0.8, {0.3, 600}};
       visits(B, maxFights, iterations, r, goal);
       windows(B, maxFights, first ? 8000 : 16000, r, {0, 600, 0.6});
       if (!first && argc == 5)

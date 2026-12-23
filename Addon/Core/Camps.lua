@@ -4,6 +4,27 @@ local _, FG = ...
 local Camps = {}
 FG.Camps = Camps
 
+-- One second of camp time requires 19 seconds away from camps.
+-- Count the approach and downtime too. The clock belongs to this
+-- session, including time before opting in. Toggling cannot refill it.
+function Camps.Budget(clock, now, active, level)
+  if type(now) ~= "number" then return 0 end
+  if not clock.last or now < clock.last then
+    clock.last, clock.credit, clock.visit = now, 0, 0
+  end
+  local elapsed = now - clock.last
+  clock.last = now
+  if active then
+    clock.credit = clock.credit - elapsed
+    clock.visit = clock.visit + elapsed
+  else
+    clock.credit = clock.credit + elapsed / 19
+  end
+  -- Replanning, toggling or walking away cannot refresh this level allowance.
+  if clock.level ~= level then clock.level, clock.visit = level, 0 end
+  return math.max(0, math.min(clock.credit, 600 - clock.visit))
+end
+
 -- Index once per world (including the faction and observation view).
 local world, levels
 local function targets(data, level)
@@ -50,9 +71,10 @@ end
 
 function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
   local p, seconds = s.player, s.campSeconds
-  if not seconds or seconds < tuning.objectiveSecondsPerKill or seconds > 600
+  local budget = s.campBudget or 0
+  if not seconds or budget < seconds or seconds < tuning.objectiveSecondsPerKill or seconds > 600
       or s.partner or s.questLogStatus ~= "trusted" or s.completedStatus ~= "trusted"
-      or next(s.pinnedStops or {}) or next(s.runIntent or {}) or p.inInstance
+      or next(s.pinnedStops or {}) or next(s.runIntent or {}) or next(s.dungeonModes or {}) or p.inInstance
       or not p.level or p.level < 41 or p.level >= 60 or not p.x or not p.y
       or not p.xp or not p.xpMax or p.xp >= p.xpMax then return end
   if not s.questLog or #s.questLog > 0 then return end
@@ -85,11 +107,11 @@ function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
     local work = count * seconds
     if (c.faction == "Both" or c.faction == p.faction)
         and (not held or held.source == c.source and held.index == c.index)
-        and (not best or work <= best.total) and work * price * 1.25 < left then
+        and work <= budget and (not best or work <= best.total) and work * price * 1.25 < left then
       local travel, method, effect, risk = FG.TravelRouter.PriceLeg(p, c, view, data, tuning)
       if travel and not effect and (risk or 0) == 0 and (method == "ground" or method == "flight") then
         local total = travel + work
-        if total * price * 1.25 < left and (not best or total < best.total
+        if total <= budget and total * price * 1.25 < left and (not best or total < best.total
             or total == best.total and (c.source < best.source
               or c.source == best.source and c.index < best.index)) then
           best = {source=c.source, index=c.index, zoneId=c.zoneId, x=c.x, y=c.y,
@@ -101,7 +123,7 @@ function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
   end
   -- One poor bid is not evidence of a regional drought. Give
   -- remaining near-level offers their full credit before leaving
-  -- questing for a whole level, even when they lost the hub bid.
+  -- questing for a camp, even when they lost the hub bid.
   if best and first and not held then
     local available = 0
     for _, f in pairs(facts) do
@@ -112,6 +134,59 @@ function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
         if rate < math.huge and rate * best.total * 1.25 >= left then
           available = available + 1
           if available >= tuning.horizonMaxNextSteps then return end
+        end
+      end
+    end
+  end
+  return best
+end
+
+-- Activity data also includes raids, battlegrounds and the tram. Offer
+-- only known group dungeons. This is a choice, never a forecast of XP.
+local groupDungeons = {
+  [209]=true, [491]=true, [717]=true, [718]=true, [719]=true, [721]=true,
+  [722]=true, [796]=true, [1176]=true, [1337]=true, [1477]=true, [1581]=true,
+  [1584]=true, [2017]=true, [2057]=true, [2100]=true, [2437]=true,
+  [2557]=true, [16732]=true,
+}
+
+function Camps.DungeonOption(s, data, tuning)
+  local p = s and s.player
+  if not p or not p.level or p.level >= 60 or not p.x or not p.y or not p.zoneId
+      or p.inInstance or s.partner or s.questLogStatus ~= "trusted"
+      or s.completedStatus ~= "trusted" or not s.questLog
+      or #s.questLog >= (tuning.questLogMaxSlots or 20)
+      or next(s.pinnedStops or {}) or next(s.dungeonModes or {}) then return end
+  for _, active in pairs(s.runIntent or {}) do if active then return end end
+  local best
+  for id, d in pairs(data.dungeons and data.dungeons.dungeons or {}) do
+    if groupDungeons[d.area_id] and d.activity_kind ~= "other" and d.name
+        and d.min_level and p.level >= d.min_level and d.recommended_level
+        and math.abs(p.level - d.recommended_level) <= 4 and d.entrances and d.entrances[1] then
+      -- Test only the proposed change. Never mutate saved choices during preview.
+      local view = {}
+      for k,v in pairs(s) do view[k] = v end
+      view.dungeonModes, view.hearthAvailable = {[id]="Pickup"}, false
+      local ready = FG.Eligibility.PickupReadiness(view, data, tuning, true)
+      for _, qid in ipairs(d.quest_ids or {}) do
+        local q = data.quests[qid]
+        if q and q.dungeon_id == id and q.giver_kind == "npc" and q.giver_x and q.giver_y
+            and q.giver_zone_id and q.giver_zone_id ~= d.area_id
+            and q.name and ready(qid) == "ready" then
+          local loc = {zoneId=q.giver_zone_id, x=q.giver_x, y=q.giver_y}
+          local cost, _, effect, risk = FG.TravelRouter.PriceLeg(p, loc, view, data, tuning)
+          if cost and not effect and (risk or 0) == 0 and (not best or cost <= best.total) then
+            local route = FG.TravelRouter.DungeonEntranceRoute(loc, d, view, data, tuning, true)
+            if route and not route.effects and (route.penaltySeconds or 0) == 0 then
+              local total = cost + route.totalSeconds
+              if not best or total < best.total or total == best.total and qid < best.questId then
+                local zone = data.zones.area_names[loc.zoneId] or tostring(loc.zoneId)
+                best = {id=id, area=d.area_id, questId=qid, total=total,
+                  prompt=string.format("Or run %s with a group. /fg dungeon %d enables Quests Only.", d.name, d.area_id),
+                  directions=string.format("Pick up %s in %s (%.1f, %.1f).", q.name, zone, loc.x, loc.y)}
+              end
+            end
+          end
         end
       end
     end

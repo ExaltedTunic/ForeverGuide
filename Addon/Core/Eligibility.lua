@@ -4757,7 +4757,7 @@ function Eligibility.ForecastPickupCheck(snapshot,data,tuning,level,source)
 end
 
 -- One set of pickup gates for the panel, without scoring or dungeon policy.
-function Eligibility.PickupReadiness(snapshot, data, tuning)
+function Eligibility.PickupReadiness(snapshot, data, tuning, checkPolicy)
   if not snapshot or not snapshot.player or not snapshot.player.level then return end
   local ctx = buildCtx(snapshot, data, tuning)
   return function(qid)
@@ -4775,7 +4775,8 @@ function Eligibility.PickupReadiness(snapshot, data, tuning)
     if ctx.completed[qid] then
       return "blocked", "Quest already completed"
     end
-    local reason = hardGate(qid, quest, ctx, false, true)
+    -- A suggested pickup must also survive planner policy after opt-in.
+    local reason = hardGate(qid, quest, ctx, checkPolicy, not checkPolicy)
     if reason then return "blocked", reason end
     if ctx.unresolvedGates[qid] then return "unconfirmed", "Check availability at the quest giver" end
     if quest.giver_kind == "item" then return "unconfirmed", "Starts from an item" end

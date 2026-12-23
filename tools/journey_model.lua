@@ -76,6 +76,8 @@ local function validate(fg, options)
     if key == "campSeconds" then
       assert(options.combat == "classic" and type(map) == "number"
         and map >= fg.Tuning.objectiveSecondsPerKill and map <= 600, "expected seconds per kill")
+    elseif key == "legacyCampControl" then
+      assert(options.campSeconds == 60 and map == true, "expected historical 60-second control")
     elseif key == "campFallbackOnly" then
       assert(options.campSeconds and type(map) == "boolean", "expected camp comparison mode")
     elseif key == "combat" then
@@ -269,6 +271,13 @@ function Model.newRuntime(fg, state)
   fg.Viewer = nil
   assert(loadfile("Addon/Core/Init.lua"))("ForeverGuide", fg)
   event(nil, "ADDON_LOADED", "ForeverGuide")
+  -- Reproduce the older camp-assisted control used to seed a fresh
+  -- campaign. Never apply that rule to a normal paced or release run.
+  if fg.Camps then
+    fg.liveCampBudget = fg.liveCampBudget or fg.Camps.Budget
+    fg.Camps.Budget = v and v.legacyCampControl and function() return math.huge end
+      or fg.liveCampBudget
+  end
   fg.Init.campSeconds = v and v.campSeconds
   fg.Init.campFallbackOnly = v and v.campFallbackOnly
   event(nil, "PLAYER_ENTERING_WORLD", true, false)
@@ -515,6 +524,10 @@ function Model.applyCamp(state, camp, route)
       or camp.xp <= 0 or camp.fights ~= math.ceil(camp.xpNeeded / camp.xp)
       or not route or (route.method ~= "ground" and route.method ~= "flight")
       or (route.penaltySeconds or 0) > 0 then return false end
+  local paid = camp.fights * camp.seconds + route.totalSeconds
+  local spent = state.camps and state.camps.chargedSeconds or 0
+  if not state.observations.legacyCampControl
+      and (paid > 600 or 20 * (spent + paid) > state.now + paid + 1e-6) then return false end
   local q = state.fg.Data.quests[camp.source]
   local o = q and q.objectives[camp.index]
   if not o or not o.camp_spawns or o.zone_id ~= camp.zoneId or o.x ~= camp.x or o.y ~= camp.y
@@ -523,6 +536,7 @@ function Model.applyCamp(state, camp, route)
   p.zoneId, p.x, p.y = camp.zoneId, camp.x, camp.y
   local log = state.camps or {fights=0, xp=0, seconds=0, visits={}}
   state.camps = log
+  log.chargedSeconds = spent + paid
   log.visits[#log.visits+1] = camp
   log.fights = log.fights + camp.fights
   log.xp = log.xp + camp.xp * camp.fights

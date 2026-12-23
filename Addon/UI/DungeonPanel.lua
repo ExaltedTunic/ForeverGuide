@@ -579,7 +579,12 @@ local function showQuestDetails(popover, dungeonId, details, offset)
   popover:Show()
 end
 
-function DungeonPanel.Refresh()
+function DungeonPanel.ShowQuests(id, primary)
+  if not DungeonPanel.frame or not DungeonPanel.frame:IsShown() then DungeonPanel.Toggle() end
+  DungeonPanel.Refresh(id, primary)
+end
+
+function DungeonPanel.Refresh(focusId, primary)
   local f = DungeonPanel.frame
   if f == nil or FG.Data == nil then return end
   -- Popover survival (fix pass 24, F09b): Refresh runs on every
@@ -644,6 +649,11 @@ function DungeonPanel.Refresh()
     return a.id < b.id
   end)
 
+  if focusId then
+    for index, item in ipairs(list) do
+      if item.id == focusId then f.offset = math.floor((index-1) / MAX_ROWS) * MAX_ROWS break end
+    end
+  end
   if f.offset >= #list then f.offset = math.max(0, #list - MAX_ROWS) end
   if #list == 0 then
     f.pageLabel:SetText("0 of 0")
@@ -715,6 +725,11 @@ function DungeonPanel.Refresh()
           local group, reason
           if readiness then group, reason = readiness(qid) end
           group = group or (isPrereq and "prereq" or "unconfirmed")
+          if group == "ready" and q and q.giver_kind == "npc" and q.giver_x and q.giver_y
+              and FG.Data.zones and FG.Data.zones.area_names then
+            local zone = FG.Data.zones.area_names[q.giver_zone_id]
+            if zone then text = text .. string.format(" (%s %.1f, %.1f)", zone, q.giver_x, q.giver_y) end
+          end
           if isPrereq and group == "ready" then group = "prereq" end
           if reason then
             local explanation = reason
@@ -929,7 +944,16 @@ function DungeonPanel.Refresh()
   -- rebuilt from the fresh snapshot above. When the dungeon is
   -- no longer displayable on the current page there is no fresh
   -- entry set for it and the popover stays hidden.
-  if savedPop and popoverData[savedPop.dungeonId] then
+  if focusId and popoverData[focusId] then
+    local details = popoverData[focusId]
+    for index, item in ipairs(details.missed) do
+      if item.questId == primary then
+        table.insert(details.missed, 1, table.remove(details.missed, index))
+        break
+      end
+    end
+    showQuestDetails(f.popover, focusId, details, 0)
+  elseif savedPop and popoverData[savedPop.dungeonId] then
     showQuestDetails(f.popover, savedPop.dungeonId, popoverData[savedPop.dungeonId], savedPop.offset)
   end
 end

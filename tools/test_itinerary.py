@@ -170,13 +170,23 @@ class CompactionTests(unittest.TestCase):
                 self.trial = original
 
     def test_transfer_passes_preserve_binds_and_feed_each_other(self):
+        self.check_passes(False, [("60", "135000", "43", "transfers"),
+                                  ("60", "90000", "84", "connections")])
+
+    def test_revisit_passes_preserve_binds_and_feed_each_other(self):
+        self.check_passes(True, [("60", "95000", "113", "approaches"),
+                                 ("60", "80000", "34", "combine"),
+                                 ("60", "96000", "67", "opening")])
+
+    def check_passes(self, revisit, expected):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             saved = root / "previous.order"
             saved.write_text("1 0\n0 -2\n1 9\n")
             world = root / "world"
             world.write_text("GRAPH\nROUTE 1\n2 9\n")
-            args = SimpleNamespace(transfers_only=True, seed=9, iterations=None, no_binds=False)
+            args = SimpleNamespace(transfers_only=not revisit, revisit=revisit, seed=9,
+                                   iterations=None, no_binds=False)
             calls = []
 
             def run(folder, program, *argv, output=None):
@@ -192,9 +202,8 @@ class CompactionTests(unittest.TestCase):
             with mock.patch.object(itinerary, "prepare_search", return_value=("search", world)), \
                     mock.patch.object(itinerary, "run", side_effect=run):
                 choices = itinerary.compact(root, args, root / "seed", saved)
-            self.assertEqual(calls, [("60", "135000", "43", "transfers"),
-                                     ("60", "90000", "84", "connections")])
-            self.assertEqual([p.stem for p in choices], ["connections", "transfers"])
+            self.assertEqual(calls, expected)
+            self.assertEqual([p.stem for p in choices], [c[3] for c in reversed(expected)])
             self.assertEqual(saved.read_text(), "1 0\n0 -2\n1 9\n")
 
     def test_rejected_proposals_restore_validated_lua(self):

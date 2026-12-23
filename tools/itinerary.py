@@ -43,6 +43,7 @@ def simulate(root, logs, character, level, name, campaign=False):
     profile = {"character": character, "combat": "classic"}
     if campaign:
         profile["campSeconds"] = 60
+        profile["legacyCampControl"] = True
     config = root / "profile.json"
     config.write_text(json.dumps(profile))
     report = logs / (name + ".json")
@@ -110,7 +111,8 @@ def validate_campaign(base, seed, trial, order):
     # keep profession, kill/drop XP, starter and timing inputs identical.
     observations = dict(base["observations"])
     camp_price = observations.pop("campSeconds", None)
-    if (camp_price not in (None, 60) or (base.get("camps") and not camp_price)
+    legacy = observations.pop("legacyCampControl", False)
+    if (legacy and camp_price != 60) or (camp_price not in (None, 60) or (base.get("camps") and not camp_price)
             or observations.get("combat") != "classic"):
         raise ValueError("unsupported campaign comparison")
     validate(dict(base, observations=observations), trial, None)
@@ -209,10 +211,15 @@ def compact(root, args, source, order):
     binary, world = prepare_search(root, source, 60)
     prefix = world.read_bytes().rsplit(b"ROUTE", 1)[0]
     passes = []
-    if not args.transfers_only:
+    revisit = getattr(args, "revisit", False)
+    if not args.transfers_only and not revisit:
         passes.extend([("join", 155000, 33), ("consolidate", 160000, 5),
                        ("explore", 260000, 113), ("windows", 20000, 40), ("settle", 160000, 22)])
-    passes.extend([("transfers", 135000, 43), ("connections", 90000, 84)])
+    if not revisit:
+        passes.extend([("transfers", 135000, 43), ("connections", 90000, 84)])
+    if not args.transfers_only:
+        passes.extend([("approaches", 95000, 113), ("combine", 80000, 34),
+                       ("opening", 96000, 67)])
     for name, rounds, seed in passes:
         rows = order.read_bytes()
         world.write_bytes(prefix + f"ROUTE {len(rows.splitlines())}\n".encode() + rows)
@@ -224,7 +231,7 @@ def compact(root, args, source, order):
     # The new passes may improve the estimate but fail strict replay.
     # Retain earlier candidates from the same input, newest first.
     return [root / (name + ".order") for name, _, _ in reversed(passes)
-            if name in ("connections", "transfers", "settle", "windows")]
+            if name in ("opening", "combine", "approaches", "connections", "transfers", "settle", "windows")]
 
 
 def validate_compaction(control, trial, rows):
@@ -310,7 +317,9 @@ def main():
     parser.add_argument("--order", type=Path, help="revalidate a previously saved order")
     parser.add_argument("--start-order", type=Path, help="revalidate and improve a saved level 60 route")
     parser.add_argument("--transfers-only", action="store_true",
-                        help="run the final two transfer passes on an already compacted --start-order")
+                        help="run the two 0.6.2 transfer passes on an already compacted --start-order")
+    parser.add_argument("--revisit", action="store_true",
+                        help="only optimize repeated Wetlands, Western Plaguelands and Swamp of Sorrows visits")
     parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
     parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
     parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
@@ -324,6 +333,8 @@ def main():
         parser.error("invalid level or search budget")
     if args.refine and (args.target == 60 or args.order):
         parser.error("--refine requires a new short search")
+    if args.revisit and (not args.start_order or args.transfers_only):
+        parser.error("--revisit requires --start-order and excludes --transfers-only")
     if args.transfers_only and not args.start_order:
         parser.error("--transfers-only requires --start-order")
     if args.start_order:

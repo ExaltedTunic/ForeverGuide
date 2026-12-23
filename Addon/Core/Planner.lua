@@ -5359,7 +5359,7 @@ do
           kind = "quest_drought",
           targetLevel = cPlayer.level + 1,
           reason = string.format(
-            "Quest drought at level %d: grind mobs near your level or switch zones.",
+            "No local quests at level %d. Check another hub.",
             cPlayer.level),
         }
       elseif #steps > 0 and hub ~= nil and clusters[hub] ~= nil
@@ -5372,7 +5372,7 @@ do
             xpPerHour = math.floor(xpPerHr + 0.5),
             targetLevel = cPlayer.level + 1,
             reason = string.format(
-              "Low quest XP/hr (~%d/hr): consider grinding mobs near level %d to unlock the next hub.",
+              "Low quest XP per hour (~%d) at level %d. Check nearby hubs.",
               math.floor(xpPerHr + 0.5), cPlayer.level),
           }
         end

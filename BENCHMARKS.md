@@ -853,3 +853,73 @@ python3 tools/itinerary.py --target 60 --baseline prior60.json --start-order pre
 ```
 
 The transfer pass runs 135,000 proposals with seed 43 and 8,000 local windows. The connections pass runs 90,000 proposals with seed 84, then 16,000 windows and up to ten inn changes. A fresh campaign also runs the original compaction stages first. Repeat the reference command above on the old and new router versions with the same reports, reference archive and terrain to separate pricing changes from sequencing.
+
+## Three-zone routing in 0.6.3
+
+The solo Night Elf Hunter reached 60 in **106:46:08**, saving **15:12** on 0.6.2. All of the saving came from travel. The planner now tries placing a group of actions inside an existing visit. When a pickup needs a higher level or a free slot, it can move after the next reward in that zone, before its own objectives. Each attempt goes through the full order checks. The search gives extra weight to entering and leaving the three target zones. Travel prices, quest rewards and combat rules stayed fixed.
+
+### Full solo campaign
+
+The strict replay used Classic combat at 1x, unrested, without a partner or dungeon runs. Each column uses the same inputs as the preceding release for that build. Clocks use hours, minutes and seconds. Deltas use unrounded values.
+
+| Measure | Extended 0.6.2 | Extended 0.6.3 | Public inputs 0.6.2 | Public inputs 0.6.3 |
+| --- | ---: | ---: | ---: | ---: |
+| Level 41 | 53:32:12 | 53:27:06 | 53:17:48 | 53:17:20 |
+| Level 48 | 72:57:50 | 72:55:22 | 72:57:39 | 72:18:20 |
+| Level 49 | 75:42:12 | 75:37:09 | 75:06:53 | 74:27:34 |
+| Level 60 | 107:01:20 | **106:46:08** | 107:41:07 | **107:05:33** |
+| Travel | 65:14:28 | 64:59:16 | 66:03:37 | 65:28:03 |
+| Quest-zone changes | 278 | 276 | 278 | 277 |
+| All travel transitions | 514 | 507 | 512 | 504 |
+| Immediate returns | 26 | 25 | 14 | 14 |
+| Mean / peak log | 14.60 / 19 | 14.77 / 19 | 14.47 / 19 | 14.47 / 19 |
+| Quest actions / rewards | 4,343 / 1,337 | 4,343 / 1,337 | 4,398 / 1,356 | 4,398 / 1,356 |
+| Quest fights | 5,134 | 5,134 | 5,069 | 5,069 |
+| Extra grind fights | 0 | 0 | 0 | 0 |
+| Hearth uses / binds | 62 / 19 | 61 / 19 | 59 / 20 | 55 / 20 |
+
+Both new orders finished with no itinerary repairs or recoveries. The public-input build saved **35:34**. The extended terrain version is `389fb0b45fc8e6ae` and the public-input version is `d416850fbd81891f`. As before, the risk penalties of 17,760 and 14,640 seconds respectively affect route selection and are excluded from elapsed times. The final XP margins are only 15 and 9 XP. Missing even a single kill credit in game can change the finish.
+
+### Where the trips changed
+
+The figures below count consecutive quest actions in one zone as one visit. Arrival time is the modeled leg into the first quest action of each visit in the full order. Flight unlocks, inn stops and travel out of a zone can shift costs elsewhere. Only the end-to-end clock measures net savings.
+
+| Zone | Extended visits | Extended arrival seconds | Public visits | Public arrival seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Wetlands | 8 → 8 | 2,613 → 2,169 | 7 → 7 | 1,387 → 1,153 |
+| Western Plaguelands | 6 → 5 | 2,621 → 2,063 | 7 → 7 | 2,984 → 2,613 |
+| Swamp of Sorrows | 7 → 7 | 1,856 → 1,693 | 8 → 8 | 3,989 → 3,204 |
+
+* In Wetlands, more of the level 36 work happens before the Arathi leg. The extended route still comes back for quest 633.
+* In Western Plaguelands, the extended order folds quest 4984 into the level 52 visit and removes a dedicated level 51 trip.
+* In Swamp of Sorrows, the extended order approaches quest 49 from Duskwood instead of Westfall, cutting that leg from 462 to 299 seconds. The one-action visit remains.
+
+### RestedXP comparison
+
+The reference spans all 40 chapters from 1 to 60. Only 428 shared quests and 1,462 matched actions enter the extended comparison. Each order gets the same level 40 travel model, every flight path and no hearth. The raw reference reaches 43 open quests before matching. This measures sequencing on common work. It cannot establish a live race time or a complete RestedXP 1–60 time.
+
+| Same 428 quests | RestedXP | 0.6.2 | 0.6.3 |
+| --- | ---: | ---: | ---: |
+| Total | 58:52:43 | 67:32:18 | **67:26:42** |
+| Gap | — | 14.71% | **14.55%** |
+| Zone changes | 114 | 153 | 152 |
+| Cross-zone travel | 12:12:06 | 21:18:31 | 21:14:00 |
+| Within-zone travel | 21:40:19 | 20:54:48 | 20:53:44 |
+| Work | 25:00:18 | 25:18:58 | 25:18:58 |
+| Wetlands arrivals | 0:24:32 | 1:12:05 | 1:05:50 |
+| Western Plaguelands arrivals | 0:17:53 | 0:57:39 | 0:48:21 |
+| Swamp of Sorrows arrivals | 0:14:50 | 0:54:08 | 0:54:08 |
+
+The shared route saved **5:36** overall. The extra cross-zone time fell from 9:06:25 to **9:01:54**. The Swamp gain in the full campaign disappears when unmatched work is removed. On the separate 425-quest public-input comparison, total time improved from 67:45:08 to 67:30:29 against 58:47:04, shrinking the gap from 15.26% to 14.84%. Swamp arrivals there got 6:30 slower. The historical 262-quest comparison through 41 improved from 20.55% to 20.13% behind. The wider terrain table puts the 428-quest gap at 14.66%, down from 14.77%.
+
+### Reproduction and optional guidance
+
+Use the matching 0.5.0 campaign baseline and the validated 0.6.2 order for each set of inputs.
+
+```sh
+python3 tools/itinerary.py --target 60 --baseline prior60.json --start-order previous.order --revisit
+```
+
+The three passes run 95,000, 80,000 and 96,000 proposals with seeds 113, 34 and 67. The reference order is used only after the routes have been selected. Both searches reproduced their final orders byte for byte.
+
+Camps are optional. Both builds reproduced the full strict report on a second run. Enabling camps at 60 seconds per kill on each build produced identical actions, travel, milestones and finish times with zero camps. The budget allows one second per 19 seconds away from camp, up to ten minutes per level including travel. The historical 60-second camp control for reconstructing the old quest pool is isolated in the simulator. A separate level 59 test with 720 XP left and no eligible quests paid 86 seconds of travel and three 60-second kills to reach 60. The same offer was rejected with one second less than its full cost available. The dungeon test checks a Scholomance pickup, saved mode and quest directions. Dungeon clearing time, group formation and dungeon XP remain unmeasured.

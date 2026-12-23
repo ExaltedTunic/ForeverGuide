@@ -271,7 +271,7 @@ local function idleHelp(horizon, snapshot)
   end
   if horizon ~= nil and type(horizon.grindAdvice) == "table"
       and type(horizon.grindAdvice.reason) == "string" then
-    return "Grind recommended", horizon.grindAdvice.reason
+    return horizon.camp and "Optional camp" or "Leveling options", horizon.grindAdvice.reason
   end
   local why = horizon and horizon.why or ""
   if why:find("Quest log full", 1, true) then
@@ -2805,6 +2805,7 @@ function Viewer.Refresh()
     if horizon ~= nil and type(horizon.grindAdvice) == "table"
         and type(horizon.grindAdvice.reason) == "string" then
       why = (why ~= "" and (why .. "\n") or "") .. horizon.grindAdvice.reason
+      if horizon.dungeonOption then why = why .. "\n" .. horizon.dungeonOption.prompt end
     end
     f.card.whyText:SetText(why)
     if f.card.blockText ~= nil then
@@ -2883,6 +2884,8 @@ function Viewer.Refresh()
     f.card.routeText:SetText(nextAction)
     if horizon and horizon.partnerFactsPartial then
       f.card.whyText:SetText("Your partner's location is unavailable. Ask them to check their map.")
+    elseif horizon and horizon.dungeonOption then
+      f.card.whyText:SetText(horizon.dungeonOption.prompt)
     else
       f.card.whyText:SetText("")
     end

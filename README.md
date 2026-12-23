@@ -55,7 +55,7 @@ The first stage reproduces the previous short route and benchmarks its continuat
 
 The full campaign groups repeat visits, tests moving several visits together, and checks whether a different inn saves more time over the rest of the trip. These passes may use 19 quest slots, leaving one free. A strict replay must keep the same quest actions, use no more fights, reduce travel and quest-zone changes, finish sooner, reach 41 at least as fast and avoid extra transport transitions. If all proposals fail, the optimizer keeps the validated initial route.
 
-To improve an existing order, use `--target 60 --baseline prior60.json --start-order previous.order` with the original comparison report and matching terrain. For an already compacted 0.6.1 order, add `--transfers-only` to run just the two new passes. See the [cross-zone benchmark](BENCHMARKS.md#cross-zone-travel-in-062) for the release comparison and its limits.
+To improve an existing order, use `--target 60 --baseline prior60.json --start-order previous.order` with the original comparison report and matching terrain. For an already compacted 0.6.2 order, add `--revisit` to run the three new passes targeting Wetlands, Western Plaguelands and Swamp of Sorrows. The older `--transfers-only` option still runs the two 0.6.2 passes. See the [zone benchmark](BENCHMARKS.md#three-zone-routing-in-063) for the release comparison and its limits.
 
 * Use `--target 41 --refine` with `tools/itinerary.py` to prioritize early speed. This hands control back to the adaptive planner at 41. It can still run out of quests later.
 * Each build carries one profile. `NightElfDruid` and `OrcHunter` default to 41 and require matching faction terrain. Only the solo Night Elf Hunter has a measured quest-only route to 60.
@@ -77,7 +77,15 @@ See [offline route analysis](BENCHMARKS.md#offline-route-analysis) for the trip 
 
 From level 41, you can ask the guide to compare quest trips with staying at a mob camp until the next level. Measure how many seconds you spend per kill, including movement between enemies, respawns and recovery. For example, if you earn 10 kills in 10 minutes, enter `/fg camps 60`. Use `/fg camps off` to resume quest-only routing. The setting lasts until logout or a UI reload.
 
+Camp suggestions are off by default. The guide budgets one second for every 19 seconds of session time outside a camp. That limits camp guidance to 5% of elapsed time since the guide started, with a second limit of 10 minutes per level. The approach, fighting and downtime all count. A suggestion requires enough time for the whole trip to the next level. Turning the setting off and on preserves the balance. Reloading starts a new session with zero credit. The guide cannot limit time you spend fighting on your own.
+
 The guide compares your camp pace against the better XP rate from the first quest alone or its chain, including time spent on follow-ups. The guide displays the target, coordinates and XP remaining. It waits for actual XP updates. It never performs combat. Camps need the map exports, a trusted empty quest log and confirmed solo play. They pause in a group and respect pins. Leave the feature off if local mobs are crowded, dangerous or inaccessible.
+
+### Optional dungeon quests
+
+When quests run low, the guide can show a group dungeon with a reachable pickup. Type `/fg dungeon` to check at any time. The preview leaves your route alone. To accept, use the command shown for that dungeon, such as `/fg dungeon 2057` for Scholomance. The guide checks eligibility again, enables **Quests Only** for that dungeon, and opens its quest list with the suggested pickup and coordinates first.
+
+This selection persists on your character and switches to adaptive routing. In `/fg dungeons`, select **Run Dungeon** when your group is ready, or **Off** to resume solo routing if eligible. The guide does not form a group or assume a clear. No duo partner is required.
 
 ### Local import
 
@@ -137,6 +145,7 @@ lua tools/test_field_sweep.lua
 lua tools/test_local_returns.lua
 lua tools/test_trip_gaps.lua
 lua tools/test_camps.lua
+lua tools/test_dungeon_option.lua
 lua tools/test_terrain.lua
 ```
 
