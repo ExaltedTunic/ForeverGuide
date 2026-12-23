@@ -534,7 +534,7 @@ function Model.applyCamp(state, camp, route)
     if prev.level == p.level then levelTime = levelTime + prev.chargedSeconds end
   end
   if not state.observations.legacyCampControl
-      and (paid + levelTime > 600 or 20 * (spent + paid) > state.now + paid + 1e-6) then return false end
+      and (paid + levelTime > 600 or 20 * (spent + paid) >= state.now + paid) then return false end
   local q = state.fg.Data.quests[camp.source]
   local o = q and q.objectives[camp.index]
   if not o or not o.camp_spawns or o.zone_id ~= camp.zoneId or o.x ~= camp.x or o.y ~= camp.y

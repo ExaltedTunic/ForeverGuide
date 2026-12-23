@@ -94,7 +94,7 @@ def chain(chapters, key, tags, aliases):
             raise ValueError("unresolved next chapter " + str(options))
 
 
-def events(bodies, tags, completed_in=None):
+def events(bodies, tags, completed_in=None, timeline=None, controls=None):
     """Record the first explicit progress command per objective per pickup."""
     held, done, rows = {}, set(), []
     counts = Counter()
@@ -105,7 +105,10 @@ def events(bodies, tags, completed_in=None):
             if not lines or not active(lines[0], tags):
                 continue
             cmds = []
-            for line in lines[1:]:
+            extra = dict(controls(lines[1:], tags)) if controls else {}
+            for position, line in enumerate(lines[1:]):
+                if position in extra:
+                    cmds.append((None, 0, extra[position]))
                 m = re.match(r"\s*\.([a-zA-Z]+)\s*(\d+)?(?:,(\d+))?", line)
                 if m and active(line, tags):
                     cmds.append((m[1].lower(), int(m[2] or 0), int(m[3] or 0)))
@@ -115,7 +118,15 @@ def events(bodies, tags, completed_in=None):
                    (t == "isnotonquest" and q in held) or
                    (t == "isquestavailable" and q in done) for t, q, _ in cmds):
                 continue
+            if timeline is not None:
+                if any(cmd == "group" for cmd, _, _ in cmds):
+                    counts["groupStepsExcluded"] += 1
+                    continue
             for cmd, q, index in cmds:
+                if cmd is None:
+                    timeline.append(index)
+                    continue
+                previous_count = len(rows)
                 if not q or q in done:
                     continue
                 if cmd == "accept" and q not in held:
@@ -127,12 +138,16 @@ def events(bodies, tags, completed_in=None):
                 elif cmd == "abandon" and q in held:
                     del held[q]
                     rows = [r for r in rows if r[0] != q]
+                    if timeline is not None:
+                        timeline[:] = [a for a in timeline if a.get("q") != q]
                 elif cmd == "turnin" and q in held:
                     del held[q]
                     done.add(q)
                     if completed_in is not None:
                         completed_in[q] = counts["chapters"]
                     rows.append((q, -1))
+                if timeline is not None and len(rows) > previous_count:
+                    timeline.append(dict(q=q, k=rows[-1][1], chapter=counts["chapters"]))
             counts["peakBeforeMatching"] = max(counts["peakBeforeMatching"], len(held))
     counts.update(turnIns=len(done), openQuests=len(held))
     return [r for r in rows if r[0] in done], dict(counts)

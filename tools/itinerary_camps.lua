@@ -67,7 +67,7 @@ for i, row in ipairs(plan.rows) do
     assert(id == step.questId and k == (step.kind == "TurnIn" and 9 or step.objectiveIndex))
   end
   rows[i] = step
-  if p.level >= 41 then anchors(i, step) end
+  if i > 1 then anchors(i, step) end
   p.zoneId, p.x, p.y = step.zoneId,step.x,step.y
   if id ~= 0 then
     local q = data.quests[id]
@@ -90,7 +90,7 @@ end
 assert(j == #base.actions and p.level == 60)
 local candidates = {}
 for id, w in pairs(work) do
-  if not used[id] and offers[w.level] and w.earn > 0 then
+  if w.first > 1 and not used[id] and offers[w.level] and w.earn > 0 then
     local cost, start = w.seconds
     for _, i in ipairs(w.indices) do
       p.level = plan.rows[i][3]
@@ -118,6 +118,20 @@ for id, w in pairs(work) do
 end
 table.sort(candidates, function(a,b) return a.quest < b.quest end)
 
+-- Each replay has the same world, character and fixed destination rows.
+-- Cache only the most recent leg for each row. Reuse requires the same
+-- origin, level, learned nodes, inn and hearth readiness. A camp is always
+-- priced from the current state. The final strict replay has no such cache.
+local lastLeg = {}
+local function learned(paths)
+  local keys = {}
+  for id, known in pairs(paths) do
+    if known then keys[#keys+1] = type(id)..":"..tostring(id) end
+  end
+  table.sort(keys)
+  return table.concat(keys,",")
+end
+
 -- This cheaper replay tests each omission separately. It does not replace
 -- the final strict run through the actual publication and eligibility gates.
 local function replay(schedule, seconds, limit)
@@ -126,13 +140,24 @@ local function replay(schedule, seconds, limit)
   local snap = {player=player,flightPaths=s.flightPaths,knownSpells={},campSeconds=seconds}
   local ctx = {snapshot=snap,player=player,logMap=s.held,completedSet=s.completed,quests=fg.Data.quests}
   local skipped = {}
-  local previousZone
+  local previousZone, flights
+  flights = learned(s.flightPaths)
   s.arrivals, s.changes = 0, 0
-  local function route(dest, allowHearth)
+  local function route(dest, allowHearth, i)
     snap.hearthstoneLocation = s.home
     snap.hearthCooldownSeconds = math.max(0,s.hearthReadyAt-s.now)
     snap.hearthAvailable = allowHearth and snap.hearthCooldownSeconds == 0
+    local prev = i and lastLeg[i]
+    if prev and prev.level == player.level and prev.zone == player.zoneId
+        and prev.x == player.x and prev.y == player.y and prev.flights == flights
+        and prev.inn == s.home.name and prev.ready == snap.hearthAvailable then
+      return prev.route
+    end
     local r = fg.TravelRouter.SolveRoute(player,dest,snap,fg.Data,tuning)
+    if i and r and r.reachable then
+      lastLeg[i] = {route=r, level=player.level, zone=player.zoneId, x=player.x, y=player.y,
+        flights=flights, inn=s.home.name, ready=snap.hearthAvailable}
+    end
     if r and r.reachable then return r end
   end
   for i, a in ipairs(rows) do
@@ -140,7 +165,7 @@ local function replay(schedule, seconds, limit)
     local bid = schedule[i]
     if bid then
       local paid = s.camps and s.camps.chargedSeconds or 0
-      snap.campBudget = math.min(600, (s.now-paid)/19-paid, limit-paid)
+      snap.campBudget = math.min(600, (s.now-paid)/19-paid-1, limit-paid)
       local camp = fg.Camps.Exchange(ctx,tuning,bid,nil,complete)
       if camp then
         if not M.applyCamp(s,camp,route(camp,false)) then return end
@@ -148,9 +173,9 @@ local function replay(schedule, seconds, limit)
       end
     end
     if not skipped[a.questId] then
-      while M.teachNearbyFlight(s) do end
+      while M.teachNearbyFlight(s) do flights = learned(s.flightPaths) end
       local travel = s.travelSeconds
-      if not M.applyTravel(s,route(a,true)) then return end
+      if not M.applyTravel(s,route(a,true,i)) then return end
       if a.questId ~= 0 then
         if previousZone and previousZone ~= a.zoneId then
           s.arrivals = s.arrivals + s.travelSeconds - travel
@@ -210,7 +235,7 @@ end
 -- timing or the level at a hand-in. Retain only positive marginal savings
 -- in the combined order at the fastest allowed pace.
 local chosen, prior = {}, control
-for level=41,59 do
+for level=1,59 do
   local b = best[level]
   if b then
     chosen[b.at] = b
@@ -230,7 +255,7 @@ for level=41,59 do
 end
 
 print("FG.RoutePlan.exchanges = {")
-for level=41,59 do
+for level=1,59 do
   local b = best[level]
   if b then
     print(string.format("  [%d]={quest=%d,source=%d,index=%d,level=%d,earn=%d,gross=%d,approach=%d},",

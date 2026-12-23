@@ -133,5 +133,6 @@ class CampImportTests(unittest.TestCase):
         self.assertIsNone(count(points, "AH"))
         self.assertIsNone(count(points, kind="collect"))
         self.assertIsNone(count(points, count=1))
-        self.assertIsNone(count(points, mob_max_level=10))
+        self.assertEqual(count(points, mob_max_level=10), 5)
+        self.assertIsNone(count(points, mob_max_level=0))
         self.assertIsNone(count(points[:-1] + [(2, 50, 50), (1, 47, 50), points[0]]))

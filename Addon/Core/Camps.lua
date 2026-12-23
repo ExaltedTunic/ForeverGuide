@@ -22,7 +22,8 @@ function Camps.Budget(clock, now, active, level)
   end
   -- Replanning, toggling or walking away cannot refresh this level allowance.
   if clock.level ~= level then clock.level, clock.visit = level, 0 end
-  return math.max(0, math.min(clock.credit, 600 - clock.visit))
+  -- Keep one second in reserve so even spending the full quote stays below 5%.
+  return math.max(0, math.min(clock.credit - 1, 600 - clock.visit))
 end
 
 -- Index once per world (including the faction and observation view).

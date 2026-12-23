@@ -263,7 +263,7 @@ class ExchangeTests(unittest.TestCase):
             trial["camps"]["visits"][0][key] = value
             with self.subTest(field=key), self.assertRaises(ValueError):
                 itinerary.validate_exchanges(self.base, trial, 30)
-        self.trial["targetSeconds"] = 1399
+        self.trial["targetSeconds"] = 1400  # Exactly 5% also fails.
         with self.assertRaisesRegex(ValueError, "outside budget"):
             itinerary.validate_exchanges(self.base, self.trial, 30)
 

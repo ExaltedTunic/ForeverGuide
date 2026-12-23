@@ -2922,7 +2922,7 @@ def camp_inputs(quests, identities, dimensions, outdoor):
     for quest in quests:
         for obj in quest["objectives"]:
             if (obj["kind"] != "kill" or obj.get("count", 0) < 6
-                    or obj.get("mob_max_level", 0) < 38):
+                    or obj.get("mob_max_level", 0) < 1):
                 continue
             mob = identities.get(obj.get("target_npc_id"))
             zone, x, y = obj.get("zone_id"), obj.get("x"), obj.get("y")

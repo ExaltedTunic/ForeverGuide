@@ -60,4 +60,24 @@ s.held[5092].objectives[1].finished = false
 s.held[5092].objectives[1].have = 0
 rt.init.Recompute(true)
 assert(not rt.init.committedHorizon.camp and not ForeverGuideCharDB.itinerary.replaced)
+-- A pre-41 exchange uses the same affordability and partner checks. Older
+-- fixtures lack the newly imported density value for this Westfall mob.
+local mob = fg.Data.quests[14].objectives[1]
+mob.camp_spawns = 6
+local player = {level=20, xp=500, xpMax=M.xpToNext(20), faction="Alliance",
+  zoneId=mob.zone_id, x=mob.x, y=mob.y}
+local snapshot = {campSeconds=20, campBudget=20, flightPaths={}, knownSpells={}}
+local ctx = {snapshot=snapshot, player=player, logMap={}, completedSet={}, quests=fg.Data.quests}
+local early = {quest=1097, source=14, index=1, level=20, earn=85, gross=83, approach=0}
+local function quote() return fg.Camps.Exchange(ctx,fg.Tuning,early) end
+local bid = assert(quote())
+assert(bid.replaces == 1097 and bid.goal == 585 and bid.fights == 1)
+snapshot.campBudget = 19
+assert(not quote())
+snapshot.campBudget, snapshot.partner = 600, {}
+assert(not quote())
+snapshot.partner, snapshot.campSeconds = nil, 30
+assert(not quote()) -- only 53 seconds saved
+snapshot.campSeconds, player.level = 20, 19
+assert(not quote())
 print("Paid camp, XP threshold, interruption, overlap and itinerary checks passed")

@@ -9,8 +9,8 @@ for id in pairs(fg.Data.quests) do s.skipped[id] = true end
 local clock = {}
 local budget = fg.Camps.Budget
 assert(budget(clock, 100, false)==0)
-assert(budget(clock, 2000, false)==100)
-assert(budget(clock, 2050, true)==50)
+assert(budget(clock, 2000, false)==99)
+assert(budget(clock, 2050, true)==49)
 assert(budget(clock, 2100, true)==0)
 assert(budget(clock, 2100, false)==0)
 assert(budget(clock, 21100, false)==500)

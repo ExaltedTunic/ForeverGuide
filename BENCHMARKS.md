@@ -1,5 +1,7 @@
 # Reproducing a leveling run
 
+See the [current solo campaign and RestedXP comparison](#early-camps-and-full-route-comparison-in-065). The older 14.55% gap measures an intersection of 428 quests. It cannot estimate the difference in time to 60.
+
 Build the addon first using the [local import instructions](README.md#local-import). Save the following as `build/hunter.json`.
 
 ```json
@@ -978,3 +980,73 @@ lua tools/itinerary_camps.lua build/itinerary/NightElfHunter/60/quest-only.json 
 ```
 
 Each sweep input gives seconds per kill and the total additional budget in seconds. The sweep checks the model and travel consequences. Only the separate strict runs exercise the full addon. The two builds use the same rules and separate local game data. The camp list has limited coverage and the search starts at 41. These results do not establish a universal optimum, a live finish time or a new RestedXP margin. Crowding, XP sharing, rested bonuses and incomplete kills can change the result.
+
+## Early camps and full route comparison in 0.6.5
+
+The fastest strict solo Night Elf Hunter run reached level 60 in **105:41:13**. It spent **43:59** on camp approaches and kills, or **0.694%** of the run. It saved **1:04:55** against the same itinerary with camps disabled. Six new exchanges before level 41 account for **20:12** of that saving. This is a simulated time. The licensed reference does not yield a valid finish under the same camp budget, so there is no measured head-to-head winner.
+
+### Strict 1–60 results
+
+All times use hours, minutes and seconds. Each pace changes only the cost of extra camp kills. The solo, unrested, 1x Classic model charges quest combat at its normal pace. Each run includes travel, binds and cooldowns. Quest-zone changes count consecutive quest actions in different zones. Transitions also count travel legs through other zones.
+
+| Camp pace | Level 41 | Level 60 | Faster than 0.6.4 at same pace | Camp visits | Extra kills | Charged time | Share | Quest-zone changes | Transitions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 53:27:06 | 106:46:08 | 0:00:00 | 0 | 0 | 0:00:00 | 0% | 276 | 507 |
+| 20 s | 53:06:54 | 105:41:13 | 0:20:12 | 13 | 115 | 0:43:59 | 0.694% | 270 | 497 |
+| 30 s | 53:21:59 | 106:09:58 | 0:05:08 | 7 | 26 | 0:16:18 | 0.256% | 272 | 502 |
+| 60 s | 53:23:29 | 106:18:22 | 0:03:38 | 6 | 13 | 0:16:18 | 0.256% | 272 | 502 |
+
+Differences use the unrounded clocks. At 20 seconds, travel fell from 64:59:16 to 63:39:00 and quest fights fell from 5,134 to 5,101. The route kept 1,324 of the original 1,337 turn-ins. Each trial kept the 19 hearth binds, used at most 19 log slots and needed zero repairs or recoveries. No partner, dungeon, supplemental XP or changed quest rewards were used.
+
+| New camp at 20 s | Level | Kills | Quest replaced |
+| --- | ---: | ---: | ---: |
+| Defias Highwayman | 20 | 1 | 1097 |
+| Skeletal Horror | 23 | 16 | 245 |
+| Foulweald Totemic | 25 | 13 | 98197 |
+| Bloodfury Slayer | 27 | 1 | 98459 |
+| Lashtail Raptor | 35 | 24 | 577 |
+| Undead Ravager | 38 | 2 | 95059 |
+
+The 30 and 60 second runs used only the level 27 and 38 exchanges from this table. At level 20 the Westfall exchange has an estimated gross value of 83 seconds. One 20-second kill clears the 60-second savings threshold. At 30 seconds the same kill would save only 53 seconds and the guide keeps the quest.
+
+The reimport added density evidence to 176 lower-level kill objectives on each build. The search checks all levels with a preceding stop, tests each substitution through 60, then keeps improvements that still pay together. The guide requires observed XP before omitting a pickup. The player can stop early and resume questing. Camp time includes the approach and a session clock charges downtime. Quotes reserve one second below the 5% limit and allow at most ten minutes per level. Actual time spent outside the advice is up to the player. The separate empty-log fallback still starts at 41.
+
+The extended build uses world `5f0b50842f1d` and terrain `389fb0b45fc8e6ae`. The public-input build uses world `c38faec1fc0f` and terrain `d416850fbd81891f`. With public inputs the default took 107:05:33. At 30 seconds, four exchanges including one at level 26 took 20:14 for 35 kills and approaches (0.316%). The route reached 60 in 106:44:13 with 274 quest-zone changes and 501 transitions. That saved 21:20 against its default and 3:09 against 0.6.4 at the same pace.
+
+### What the RestedXP comparison can establish
+
+The previous 14.55% and 9:01:54 figures describe 428 shared quests at a fixed level with all flights and no hearth. Removing intervening stops created 133 of 152 ForeverGuide crossings and 90 of 114 reference crossings. The new comparison leaves each route's own quest set intact through pricing. It parses all 40 chapters in the local guide archive as text. It uses the same starting character, XP curve, travel router, terrain, learned flights, one-hour hearth cooldown, quest rewards and combat model. It charges movement between successive stops independently for each route.
+
+* After filtering group steps, there are 992 completed quest records. On extended data, 41 have group flags, six require a dungeon, one requires a profession, 19 lack locations and 69 have an unsatisfied prerequisite. The remaining **856** can be priced. The projected log peaks at 29. Moving 16 unstarted pickups to their first use keeps it at or below 20 and charges the changed travel. This is one possible repair to an approximate parse.
+* The replay uses 637 explicit objectives and fills 441 omitted objectives from the game data before turn-in. Three commands have no matching objective. Four rewards are unknown and contribute zero XP. Each of 29 item starts costs one assumed 20-second fight with no XP. The replay matches 28 bind stops and 31 flight stops. Four services lack a compatible nearby node. Neutral inns now qualify in both the search and the comparison. This reduced the 20-second reference estimate by **30:46**. Recompiling both saved ForeverGuide orders preserved their original inn selections.
+* The diagnostic that ignores pickup level gates ends at level 54, **1,107,556 XP short**. It attempts 147 under-level pickups. Enforcing minimum pickup levels and the rolling grind cap stops the reconstruction at level 2, 221 XP short of the next required pickup at 20 seconds per kill. This is a limitation of the reconstruction. The actual guide can earn XP from work the parser misses.
+* The parser handles simple character conditions and explicit XP targets. It cannot resolve all optional branches, overlapping objectives, dropped quests, incidental combat, exploration, item acquisition or death skips. It uses the shared router between stops instead of executing every travel instruction in the guide. Repaired pickups can add detours. The simulator uses provisional XP thresholds and cannot measure downtime or live play.
+
+### How much the missing XP matters
+
+For sensitivity only, the comparator prices extra XP as equal-level kills at the 27 recognized XP goals, mandatory pickup levels and finish. The 20-second case needs **1,230,265 XP** beyond modeled quest work. Of 4,646 extra kills, 3,167 cover explicit goals, 702 cover level gates and 777 cover the remaining 263,226 XP after the route ends at 58. Raising the character's level also changes combat XP and reward decay. These scenarios exceed the grind budget and are excluded from the strict results. They never enter the addon.
+
+| Assumed marginal time per missing kill equivalent | Reconstructed reference to 60 | Share spent filling missing XP | ForeverGuide at 20 s versus estimate |
+| --- | ---: | ---: | ---: |
+| 15 s | 100:26:10 | 19.27% | 5:15:03 slower (5.23%) |
+| 20 s | 106:53:20 | 24.15% | 1:12:07 faster (1.12%) |
+| 20 s, minimum pickup levels and finish only | 105:55:22 | 23.37% | 0:14:08 faster |
+
+The 15-second price tests whether incidental XP comes cheaply while traveling. The addon accepts camp paces of 20–600 seconds. Holding the 20-second reference path fixed, the result changes sign at **19.07 seconds** per extra kill equivalent. Each second shifts the result by 1:17:26. At 20 seconds the reference reaches 41 in 47:43:30 and spends 49:49:26 on travel across the whole run. ForeverGuide spends 13:49:34 more on travel while turning in 468 more quests. A large part of the final comparison therefore depends on pricing the XP gap. With public inputs, 853 reference quests and 4,699 assumed extra kills at 20 seconds yield 107:01:19. Matching live runs would be needed to resolve the margin.
+
+### Reproduction
+
+Use the matching freshly imported world, terrain, saved order and strict quest-only report. The control must reproduce before the new offers can be installed. For the other tested paces replace 20 with 30 or 60.
+
+```sh
+python3 tools/itinerary.py --target 60 --order validated.order --quest-control quest-only.json --camp-pace 20
+lua tools/itinerary_camps.lua quest-only.json --sweep 20/19000 25/19000 30/19000 35/19000 40/19000 45/19000 50/19000 55/19000 60/19000
+```
+
+The sweep is a quick replay. The strict run exercises the addon. To compare local strict reports, use a licensed archive and its matching chapter names. The source archive and its step sequence stay local. The output contains aggregate statistics. The older `reference_order.py` remains available for historical common-work diagnostics.
+
+```sh
+python3 tools/reference_campaign.py "$GUIDE_ARCHIVE" quest-only.json 20s.json 30s.json 60s.json \
+  --group 'RestedXP Forever Guide (A)' --start '1-6 Shadowglen' \
+  --alias '43-44 Riverglades=42-44 Riverglades' --end '59-60 Winterspring/Silithus part 2' > comparison.json
+```

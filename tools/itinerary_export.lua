@@ -53,8 +53,9 @@ for _,z in ipairs(sorted(d.zones.zone_dimensions)) do
 end
 out('ZONES',zones)
 local inns={}
-for _,i in pairs(d.inns) do if ok(i) and i.x and i.y then inns[#inns+1]={i.zone_id,i.x,i.y} end end
-table.sort(inns,function(a,b) if a[1]~=b[1] then return a[1]<b[1] end if a[2]~=b[2] then return a[2]<b[2] end return a[3]<b[3] end)
+for _,i in ipairs(dofile("tools/itinerary_inns.lua").ordered(d,s.player.faction)) do
+ inns[#inns+1]={i.zone,i.x,i.y}
+end
 out('INNS',inns)
 print('HOME',s.home.zoneId,s.home.x,s.home.y)
 local picked,route={},{ }

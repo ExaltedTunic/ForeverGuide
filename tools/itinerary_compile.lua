@@ -12,18 +12,7 @@ assert(profile.combat == "classic" and base.terrain and not base.terrain.control
 assert(base.terrain.version == fg.Data.terrain.version and base.dataVersion == fg.Data.manifest.data_version)
 local state = M.newState(fg, profile)
 local p = state.player
-local inns = {}
-for name, n in pairs(fg.Data.inns) do
-  if n.x and n.y and (not n.faction or n.faction == "" or n.faction == "Both" or n.faction == p.faction) then
-    inns[#inns+1] = {name=name, zone=n.zone_id, x=n.x, y=n.y}
-  end
-end
-table.sort(inns, function(a,b)
-  if a.zone ~= b.zone then return a.zone < b.zone end
-  if a.x ~= b.x then return a.x < b.x end
-  if a.y ~= b.y then return a.y < b.y end
-  return a.name < b.name
-end)
+local inns = dofile("tools/itinerary_inns.lua").ordered(fg.Data, p.faction)
 local pending = {}
 for _, a in ipairs(base.actions) do
   local k = a.kind == "TurnIn" and 9 or a.objectiveIndex

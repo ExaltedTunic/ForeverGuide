@@ -75,13 +75,13 @@ See [offline route analysis](BENCHMARKS.md#offline-route-analysis) for the trip 
 
 ### Optional solo camps
 
-Questing remains the default. Starting at level 41, type `/fg camps 30` if you average 30 seconds per kill including recovery, respawns and movement between enemies. Use your own measured pace in seconds, from 20 to 600. Disable with `/fg camps off`. The setting ends on logout or UI reload. Leave it off if an area is crowded or unsafe.
+Questing remains the default. Type `/fg camps 30` if you average 30 seconds per kill including recovery, respawns and movement between enemies. Use your own measured pace in seconds, from 20 to 600. Disable with `/fg camps off`. The setting ends on logout or UI reload. Leave it off if an area is crowded or unsafe.
 
-* On an itinerary with optional replacements, the guide can offer a few kills near your current stop in exchange for skipping a later quest trip. It shows the target, location, missing XP and quest name. The pickup stays in the itinerary until your XP increases enough. Stopping early restores the quest route. Once earned, the omission is saved for this itinerary. You can still take the quest yourself. The guide never abandons a quest or marks it completed.
-* Outside the itinerary the guide can suggest finishing a level at a camp with a trusted empty quest log. An active group, pins or dungeon plans suspend camp suggestions. The guide never performs combat.
-* Guidance earns one second for every 19 seconds of elapsed session time away from camps. That limits it to 5% of tracked time and at most 10 minutes per level, including approach, fighting and downtime. Toggling preserves the balance. A new session starts at zero. Time you spend fighting on your own is outside this budget.
+* With a rebuilt itinerary, replacements can start before level 41. The first measured offer is at level 20 on the extended solo Hunter route at 20 seconds per kill. The guide can offer a few kills near your current stop in exchange for skipping a later quest trip. It shows the target, location, missing XP and quest name. The pickup stays in the itinerary until your XP increases enough. Stopping early restores the quest route. Once earned, the omission is saved for this itinerary. You can still take the quest yourself. The guide never abandons a quest or marks it completed.
+* Outside the itinerary, starting at level 41, the guide can suggest finishing a level at a camp with a trusted empty quest log. An active group, pins or dungeon plans suspend camp suggestions. The guide never performs combat.
+* Guidance earns one second for every 19 seconds of elapsed session time away from camps. It keeps one second in reserve. This keeps quoted camp time below 5% of tracked time and at most 10 minutes per level, including approach, fighting and downtime. Toggling preserves the balance. A new session starts at zero. Time you spend fighting on your own is outside this budget.
 
-To build the optional stops locally, add `--camp-pace 30` to the level 60 itinerary command. This runs an additional strict test at that pace before installation. The default quest-only route still works. See [camp benchmarks and limits](BENCHMARKS.md#optional-quest-replacements-in-064).
+To build the optional stops locally, add `--camp-pace 30` to the level 60 itinerary command. This runs an additional strict test at that pace before installation. The default quest-only route still works. See [camp benchmarks and limits](BENCHMARKS.md#early-camps-and-full-route-comparison-in-065).
 
 ### Optional dungeon quests
 

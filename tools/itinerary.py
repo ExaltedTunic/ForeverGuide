@@ -314,7 +314,7 @@ def validate_exchanges(base, trial, pace):
         fights += n
         xp += n * visit["xp"]
     camps = trial["camps"]
-    if (max(paid.values()) > 600 or sum(paid.values()) * 20 > trial["targetSeconds"]
+    if (max(paid.values()) > 600 or sum(paid.values()) * 20 >= trial["targetSeconds"]
             or abs(sum(paid.values()) - camps["chargedSeconds"]) > 0.001
             or (fights, fights * pace, xp) != (camps["fights"], camps["seconds"], camps["xp"])):
         raise ValueError("camp time or XP outside budget")
@@ -355,7 +355,17 @@ def build(root, args):
     logs = ROOT / "build" / "itinerary" / args.character / str(args.target)
     logs.mkdir(exist_ok=True, parents=True)
     stage(root)
-    if args.target == 60:
+    if args.quest_control:
+        # Reprice an already validated itinerary without re-running the
+        # earlier search. Replay the entire order before generating offers.
+        order = args.order
+        base = json.loads(args.quest_control.read_bytes())
+        rows = compile_order(root, args.quest_control, order)
+        trial = simulate(root, logs, args.character, 60, "repeat")
+        validate_order(base, trial, rows)
+        if base != trial:
+            raise ValueError("saved quest-only report did not reproduce")
+    elif args.target == 60:
         baseline = args.baseline
         if not baseline:
             # Reproduce the former 41 handoff and its paid continuation as
@@ -390,6 +400,8 @@ def main():
                         help="only optimize repeated Wetlands, Western Plaguelands and Swamp of Sorrows visits")
     parser.add_argument("--camp-pace", type=int, metavar="SECONDS",
                         help="build optional pickup replacements and validate at this kill pace")
+    parser.add_argument("--quest-control", type=Path,
+                        help="replay a saved strict quest-only report and --order before pricing camps")
     parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
     parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
     parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
@@ -413,6 +425,10 @@ def main():
         if args.target != 60 or args.order or args.no_binds:
             parser.error("--start-order requires a level 60 search with saved binds")
         args.start_order = args.start_order.resolve(strict=True)
+    if args.quest_control:
+        if args.target != 60 or not args.order or args.baseline or args.no_binds:
+            parser.error("--quest-control requires --target 60, --order and no --baseline or --no-binds")
+        args.quest_control = args.quest_control.resolve(strict=True)
     if args.baseline:
         if args.target != 60:
             parser.error("--baseline requires a level 60 target")
