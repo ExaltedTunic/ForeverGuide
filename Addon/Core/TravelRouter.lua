@@ -2545,6 +2545,21 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
     and hearthLoc ~= nil and hearthLoc.zoneId ~= nil
     and hearthLoc.x ~= nil and hearthLoc.y ~= nil
 
+  -- Price an exposed walk away from a landing just like the other
+  -- overland approaches. A border crossing already paid on entry and
+  -- a transfer or a hand-in at the landing requires no such walk.
+  local exitRisk = fromPos.zoneId ~= destPos.zoneId and
+    lethalZonePenalty(destPos.zoneId, zoneMinLevels, travLvl, tuning) or 0
+  local landingYards = 200
+  local function landingPenalty(node, walk)
+    if exitRisk == 0 or walk * effSpeed <= landingYards then return 0 end
+    if node.kind == "flight" or node.kind == "boat"
+        or node.kind == "zeppelin" or node.kind == "portal" then
+      return exitRisk
+    end
+    return 0
+  end
+
   local function buildAdj(includeHearth)
     perfInc("buildAdjCalls")
     if includeHearth then perfInc("buildAdjHearthCalls") end
@@ -2610,9 +2625,10 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
         local walk = groundSeconds(node.zone_id, node.x, node.y,
           destPos.x, destPos.y, factorFor(node.zone_id), tuning,
           zoneDims, effSpeed, faction)
+        local risk = landingPenalty(node, walk)
         adj[nid][#adj[nid] + 1] = {
           to = DEST,
-          cost = walk,
+          cost = walk + risk, penalty = risk,
           kind = "ground",
           fromPos = { zoneId = node.zone_id, x = node.x, y = node.y },
           toPos = destPos,
@@ -2877,9 +2893,11 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
     local exits = {}
     for _, nid in ipairs(sigEntry.byZone[destPos.zoneId] or {}) do
       local node = nodes[nid]
-      exits[#exits + 1] = { id = nid, walk = groundSeconds(
+      local walk = groundSeconds(
         node.zone_id, node.x, node.y, destPos.x, destPos.y,
-        factorFor(node.zone_id), tuning, zoneDims, effSpeed, faction) }
+        factorFor(node.zone_id), tuning, zoneDims, effSpeed, faction)
+      local risk = landingPenalty(node, walk)
+      exits[#exits + 1] = { id = nid, walk = walk + risk, penalty = risk }
     end
     if #entries == 0 or #exits == 0 then return nil end
     local distFull = {}
@@ -2907,7 +2925,8 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
                     and exits[j].id < best.exitId))) then
             best = { total = total, distFull = distFull[exits[j].id],
               entryId = entries[i].id, exitId = exits[j].id,
-              entryWalk = entries[i].walk, exitWalk = exits[j].walk }
+              entryWalk = entries[i].walk, exitWalk = exits[j].walk,
+              exitPenalty = exits[j].penalty }
           end
         end
       end
@@ -2925,7 +2944,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
         cur = step.node
       end
       local total = best.entryWalk
-      local penalty = 0
+      local penalty = best.exitPenalty
       for i = #edges, 1, -1 do
         local edge = edges[i]
         total = total + edge.cost
@@ -2952,7 +2971,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
       label = "Head to " .. nodeDisplayName(data, best.entryId, entryNode),
     }
     local midLegs = {}
-    local midPenalty = 0
+    local midPenalty = best.exitPenalty
     local cur = best.exitId
     local prevMap = zone[best.entryId].prev
     while cur ~= best.entryId do
@@ -2979,7 +2998,7 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
       fromY = exitNode.y,
       toZoneId = destPos.zoneId, toX = destPos.x, toY = destPos.y,
       seconds = best.exitWalk,
-      penaltySeconds = 0,
+      penaltySeconds = best.exitPenalty,
       label = dungeonEntryNote or destPos.label,
     }
     local total = 0
@@ -3066,10 +3085,11 @@ function TravelRouter.SolveRoute(fromPos, toPos, snapshot, data, tuning, priceOn
         local walk = groundSeconds(node.zone_id, node.x, node.y,
           destPos.x, destPos.y, factorFor(node.zone_id), tuning,
           zoneDims, effSpeed, faction)
+        local risk = landingPenalty(node, walk)
         local list = {
           {
             to = DEST,
-            cost = walk,
+            cost = walk + risk, penalty = risk,
             kind = "ground",
             fromPos = { zoneId = node.zone_id, x = node.x, y = node.y },
             toPos = destPos,

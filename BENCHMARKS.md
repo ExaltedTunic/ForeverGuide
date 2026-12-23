@@ -787,3 +787,69 @@ python3 tools/reference_order.py "$ARCHIVE" control60.json trial60.json --group 
 ```
 
 The 428-quest release comparison used table `389fb0b45fc8e6ae`. The wider sensitivity test used `df959578520cedcd`. The historical 41 comparison retained the earlier sample, the 0.5.0 and short orders, and frozen table `4684a75631d34c03`. Reference inputs, local route orders and generated data stay outside this repository.
+
+## Cross-zone travel in 0.6.2
+
+The 9:31:23 figure comes from a comparison of **428 common quests**, covering 1,462 actions across 40 chapters. Keeping the original 0.6.1 prices and the same quests, the new order cuts that excess to **8:53:27**. That recovers 37:56, or 6.64% of the excess. It costs an extra 6:21 inside zones, for a net saving of 31:35. The strict solo campaign and the common-quest comparison answer different questions.
+
+### Full solo campaign
+
+Night Elf Hunter, Classic combat, unrested, 1x, no camps, no partner, terrain `389fb0b45fc8e6ae`. All three runs executed the same 4,343 quest actions for 1,337 rewards with 5,134 quest fights. The middle column replays the old quest order and binds with the new router to isolate the effect of travel selection. Clocks are hours, minutes and seconds. Differences use unrounded measurements.
+
+| Measure | 0.6.1 | Old order with new router | 0.6.2 |
+| --- | ---: | ---: | ---: |
+| Level 41 | 55:52:48 | 54:34:29 | 53:32:12 |
+| Level 48 | 75:15:20 | 73:57:01 | 72:57:50 |
+| Level 49 | 78:07:25 | 76:49:06 | 75:42:12 |
+| Level 60 | 109:31:41 | 108:13:22 | 107:01:20 |
+| Travel | 67:44:44 | 66:26:25 | 65:14:28 |
+| Quest-zone changes | 279 | 279 | 278 |
+| All modeled travel transitions | 541 | 534 | 514 |
+| Immediate returns | 22 | 22 | 26 |
+| Visits with one or two actions | 56 | 56 | 59 |
+| Mean / peak log | 14.78 / 19 | 14.78 / 19 | 14.60 / 19 |
+| Hearth uses / binds | 65 / 20 | 65 / 20 | 62 / 19 |
+| Risk penalties excluded from clock | 12,480 s | 17,520 s | 17,760 s |
+
+The release finished **2:30:21 sooner**, a 2.29% reduction. Both installs matched the rebuilt quest and bind orders exactly and finished with zero live itinerary repairs, recoveries or camp kills. The modeled XP surplus was just 105 on the extended build and 23 on public inputs. A missed reward or lower kill XP can still leave a player short.
+
+The router saves 1:18:19 on the unchanged route. The new order and binds save another 1:12:01. Travel accounts for all but five seconds of the improvement. Most of the gain comes from cheaper connections. The campaign eliminates only one change between quest zones, and immediate A to B to A returns increase by four.
+
+A long final walk from a boat, zeppelin, flight or portal used to avoid the risk cost charged on direct border entry. The router now charges that cost on a cross-zone landing with more than 200 modeled yards left to walk. Transfers and nearby hand-ins stay exempt. Border entry already pays on arrival. On the level 20 Westfall to northern Stranglethorn trip for quest 93928, the old route spent about 2,856 seconds going via Kalimdor and Booty Bay. The corrected route took about 246 seconds by road and preserved the hearth. The risk charge influences the choice but is excluded from elapsed time. The higher risk total partly reflects newly counted exposure. Actual deaths, recovery time and road safety have not been measured.
+
+The offline search now moves adjacent visits together, prices entry and exit in both directions of a move, and scores the travel between combat quests even when delivery stops intervene. It can exchange an inn when all 20 planned binds are allocated. The search can briefly consider an order short of level 60 by less than 3,000 XP to escape a local minimum. Only a complete result can leave that pass. The final Lua replay must reach 60 through quest work with no extra fights, repairs or missed binds. A blocked low-XP joint prerequisite now moves with any of its objectives and reward that would precede the required sibling hand-in. This keeps Secure the Mountain behind Frostmane Hold in the measured run.
+
+### RestedXP order comparison
+
+All three orders below use level 40 travel, all compatible flights, no hearth and identical terrain. Risk affects route choice but contributes zero seconds to the clock. Each column uses the same prices for every order.
+
+| Measure | 0.6.1 router | 0.6.2 router |
+| --- | ---: | ---: |
+| RestedXP cross-zone travel, 114 changes | 12:49:19 | 12:12:06 |
+| Old order cross-zone travel, 157 changes | 22:20:42 | 21:55:43 |
+| New order cross-zone travel, 153 changes | 21:42:46 | 21:18:31 |
+| Old cross-zone excess | 9:31:23 | 9:43:36 |
+| New cross-zone excess | 8:53:27 | 9:06:25 |
+| RestedXP total | 59:29:56 | 58:52:43 |
+| Old order total | 68:28:08 | 68:03:08 |
+| New order total | 67:56:33 | 67:32:18 |
+| Old total gap | 15.08% | 15.58% |
+| New total gap | 14.19% | 14.71% |
+
+On the new prices the largest remaining excesses by arrival zone are Wetlands (47:33), Western Plaguelands (39:46) and Swamp of Sorrows (39:18). A leg is assigned to its destination. These differences include the effect of the previous stop and cannot be assumed independently recoverable.
+
+**The complete RestedXP time to 60 remains unknown.** The archive's 1,007 apparent hand-ins produce a peak log of 43 before matching, above the 20-slot limit. The 428-quest comparison isolates ordering on shared work. It does not establish a playable 1–60 reference run. The full campaign is a simulation with provisional late XP, estimated travel and combat, and no observed live timing.
+
+### Other inputs and repeatability
+
+On the public build with terrain `d416850fbd81891f`, the strict run improved from 109:59:19 to 107:41:07, with 108:50:48 on the unchanged order under the new router. Travel dropped from 68:21:49 to 66:03:37. Quest-zone changes fell from 287 to 278 and all travel transitions from 550 to 512. Both orders completed 1,356 quests in 4,398 actions with 5,069 quest fights. The 425-quest, 1,453-action comparison under the new router improved from 69:23:05 to 67:45:08 against 58:47:04 for RestedXP. The gap fell from 18.03% to 15.26%.
+
+On the historical 262-quest comparison through 41 the gap fell from 22.32% to 20.55% with 59 changes versus 42 for the reference. On the wider historical terrain table the 428-quest comparison through 60 moved from 15.64% to 14.77%.
+
+To start with a validated 0.6.1 order on matching inputs, use the same 0.5.0 baseline that supplied its quest pool.
+
+```sh
+python3 tools/itinerary.py --target 60 --baseline prior60.json --start-order previous.order --transfers-only
+```
+
+The transfer pass runs 135,000 proposals with seed 43 and 8,000 local windows. The connections pass runs 90,000 proposals with seed 84, then 16,000 windows and up to ten inn changes. A fresh campaign also runs the original compaction stages first. Repeat the reference command above on the old and new router versions with the same reports, reference archive and terrain to separate pricing changes from sequencing.

@@ -208,8 +208,11 @@ def compact(root, args, source, order):
     """Reopen verified visits with their binds. Never treat a bind as a quest."""
     binary, world = prepare_search(root, source, 60)
     prefix = world.read_bytes().rsplit(b"ROUTE", 1)[0]
-    passes = [("join", 155000, 33), ("consolidate", 160000, 5),
-              ("explore", 260000, 113), ("windows", 20000, 40), ("settle", 160000, 22)]
+    passes = []
+    if not args.transfers_only:
+        passes.extend([("join", 155000, 33), ("consolidate", 160000, 5),
+                       ("explore", 260000, 113), ("windows", 20000, 40), ("settle", 160000, 22)])
+    passes.extend([("transfers", 135000, 43), ("connections", 90000, 84)])
     for name, rounds, seed in passes:
         rows = order.read_bytes()
         world.write_bytes(prefix + f"ROUTE {len(rows.splitlines())}\n".encode() + rows)
@@ -218,7 +221,10 @@ def compact(root, args, source, order):
         run(root, binary, "60", str(budget), str(args.seed + seed - 9), name, *flags)
         order = root / (name + ".order")
         run(root, LUA, "tools/itinerary_bridges.lua", source, root / "sequence", output=order)
-    return order, root / "windows.order"
+    # The new passes may improve the estimate but fail strict replay.
+    # Retain earlier candidates from the same input, newest first.
+    return [root / (name + ".order") for name, _, _ in reversed(passes)
+            if name in ("connections", "transfers", "settle", "windows")]
 
 
 def validate_compaction(control, trial, rows):
@@ -303,6 +309,8 @@ def main():
     parser.add_argument("--target", type=int, help="60 for the solo campaign, 2 to 41 for a shorter route")
     parser.add_argument("--order", type=Path, help="revalidate a previously saved order")
     parser.add_argument("--start-order", type=Path, help="revalidate and improve a saved level 60 route")
+    parser.add_argument("--transfers-only", action="store_true",
+                        help="run the final two transfer passes on an already compacted --start-order")
     parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
     parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
     parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
@@ -316,6 +324,8 @@ def main():
         parser.error("invalid level or search budget")
     if args.refine and (args.target == 60 or args.order):
         parser.error("--refine requires a new short search")
+    if args.transfers_only and not args.start_order:
+        parser.error("--transfers-only requires --start-order")
     if args.start_order:
         if args.target != 60 or args.order or args.no_binds:
             parser.error("--start-order requires a level 60 search with saved binds")

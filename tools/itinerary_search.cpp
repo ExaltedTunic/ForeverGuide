@@ -297,6 +297,17 @@ static inline float travel(int p, int q, int s, u64 m) {
   float lo = TA[s][p * (size_t)nP + q];
   if (d <= lo + 0.01f)
     return d;
+  // A visit proposal replays almost all the same legs. This process
+  // loads a single world. A collision only evicts the previous price.
+  struct FlightMemo {
+    u64 mask;
+    int p = -1, q, speed;
+    float result;
+  };
+  static FlightMemo memo[65536];
+  auto &hit = memo[(size_t(p) * 17471 + q + s * 94757 + 17 * m) % 65536];
+  if (hit.p == p && hit.q == q && hit.speed == s && hit.mask == m)
+    return hit.result;
   const auto &ff = ffs(m, s);
   int k[64], n = 0;
   for (u64 r = m; r; r &= r - 1)
@@ -311,6 +322,7 @@ static inline float travel(int p, int q, int s, u64 m) {
         d = c;
     }
   }
+  hit = {m, p, q, s, d};
   return d;
 }
 static int KX[64][70];
@@ -396,6 +408,8 @@ static bool triv(const Qu &u, int L) {
   return true;
 }
 struct Ev {
+  double transfers = 0, field = 0, elapsed = 0;
+  int missingXP = 0;
   int fights = 0;
   double early = 0, T = 1e18, travel = 0, work = 0;
   int end = 0, hearth = 0, zch = 0, bad = -1, why = 0, turn = 0;
@@ -417,7 +431,8 @@ static VI shoff;
 static int nSh;
 static int nG = 0;
 static VI gid;
-static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
+static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18,
+               bool transfers = false) {
   Ev e;
   w.st.assign(nQ, 0);
   w.od.assign(nQ, 0);
@@ -433,6 +448,7 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
     w.xpv.assign(n + 1, 0);
   }
   int L = 1, xp = 0, pos = homeP, log = 0, home = homeP, lz = -1;
+  int previous = homeP, previousField = homeP;
   double t = 0, rdy = 0, early = 0;
   u64 fm = 0;
   double doneAt = -1;
@@ -505,11 +521,26 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
       continue;
     }
     if (P[p].z != lz) {
-      if (lz >= 0)
+      if (lz >= 0) {
         e.zch++;
+        if (transfers)
+          e.transfers += TA[1][size_t(previous) * nP + p];
+      }
       lz = P[p].z;
     }
+    previous = p;
     Qu &u = Q[q];
+    // Also price the tour of combat quests alone. Inserting courier and
+    // town stops should not hide an expensive return to a field area.
+    // Both projections use directed mature travel without a hearth. The
+    // elapsed clock above always uses learned flights and real cooldowns.
+    if (transfers && any_of(u.o.begin(), u.o.end(),
+                            [](const Ob &o) { return o.fights > 0; })) {
+      e.field += TA[1][size_t(previousField) * nP + p];
+      if (P[p].z != P[previousField].z)
+        e.field += 500;
+      previousField = p;
+    }
     if (k != 15 && L > deadline[a]) {
       e.bad = i;
       e.why = 13;
@@ -654,6 +685,9 @@ static Ev eval(const VI &R, Wk &w, bool rec, double cut = 1e18) {
   for (int l = L + 1; l < TARGET; l++)
     miss += XPN[l];
   e.T = 1e12 + miss;
+  e.missingXP = miss;
+  e.elapsed = t;
+  e.early = early;
   if (rec) {
     w.lv[n] = L;
     w.lg[n] = log;
@@ -923,8 +957,10 @@ static void polish(VI &path, int limit, int rounds, mt19937 &rng) {
 struct VisitScore {
   int heat, crossing;
   double first41;
+  double transferWeight = 0, fieldWeight = 0, xpPenalty = 0;
   double operator()(const Ev &v) const {
-    return v.T + v.zch * crossing + v.early * first41;
+    return v.T + v.zch * crossing + v.early * first41 +
+           v.transfers * transferWeight + v.field * fieldWeight;
   }
 };
 
@@ -933,7 +969,8 @@ struct VisitScore {
 static void visits(VI &path, int limit, int rounds, mt19937 &rng,
                    const VisitScore &goal) {
   Wk w, trial;
-  Ev e = eval(path, w, true);
+  const bool transfers = goal.transferWeight > 0;
+  Ev e = eval(path, w, true, 1e18, transfers);
   const int n = path.size();
   if (n < 4)
     return;
@@ -972,42 +1009,106 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
     bounds.push_back(n - 1);
   };
   refresh();
+  double xpCost = goal.xpPenalty;
+  auto price = [&](const Ev &v) {
+    if (!v.missingXP)
+      return goal(v);
+    Ev partial = v;
+    partial.T = v.elapsed;
+    return goal(partial) + xpCost * v.missingXP;
+  };
   double score = goal(e), best = score;
   VI group, mark(n, -1);
   for (int step = 0; step < rounds; step++) {
-    const double temp = goal.heat * pow(0.003, double(step) / rounds);
+    double fraction = double(step) / rounds;
+    // Allow a small temporary shortfall only inside the transfer search,
+    // raising its cost as the search cools. The saved path must finish.
+    if (goal.xpPenalty && step % max(1, rounds / 10) == 0) {
+      xpCost = goal.xpPenalty *
+               (fraction < 0.35 ? 1 : pow(2, 14 * (fraction - 0.35)));
+      score = price(e);
+    }
+    const double temp = goal.heat * pow(transfers ? 0.02 : 0.003, fraction);
     int v = pick(bounds.size() - 1), a = bounds[v], b = bounds[v + 1],
         mode = pick(10);
     if (a >= b)
       continue;
-    if (mode < 6) {
+    const int count = int(bounds.size()) - 1;
+    if (mode < (transfers ? 7 : 6)) {
       int gap = -1;
-      if (mode < 4) {
-        int dir = pick(2) ? 1 : -1;
-        int j = v + dir;
-        int skip = pick(3) == 0 ? 1 : 0;
-        while (j >= 0 && j + 1 < int(bounds.size()) &&
-               abs(bounds[j] - a) < 750) {
-          if (z[bounds[j]] == z[a] && skip-- == 0) {
-            gap = pick(2) ? bounds[j] : bounds[j + 1];
-            if (pick(3) == 0)
-              gap = bounds[j] + pick(bounds[j + 1] - bounds[j] + 1);
-            break;
+      if (transfers) {
+        // Choose a whole run of visits, then pull forward its prerequisites
+        // or carry late work with it. Rank the cut and the new exit together.
+        int end =
+            mode < 3 ? v + 1 : min(v + 1 + int(u(rng) * u(rng) * 9), count);
+        b = bounds[end];
+        if (pick(6) == 0)
+          a += pick(bounds[v + 1] - a);
+        if (pick(6) == 0)
+          b -= pick(b - bounds[end - 1]);
+        if (a >= b)
+          continue;
+
+        if (mode < 3) {
+          int dir = pick(2) ? 1 : -1;
+          for (int w = v + dir; w >= 0 && w < count && abs(bounds[w] - a) < 600;
+               w += dir)
+            if (z[bounds[w]] == z[bounds[v]]) {
+              gap = bounds[w + pick(2)];
+              break;
+            }
+          if (gap >= a && gap <= b)
+            continue;
+        } else {
+          auto edgeCost = [&](int i, int j) {
+            int p = i < 0 ? homeP : apt(cur[i]), q = apt(cur[j]);
+            return double(TA[1][p * size_t(nP) + q]) +
+                   (P[p].z != P[q].z ? goal.crossing : 0);
+          };
+          double bestcost = 1e10;
+          for (int sample = 0; sample < 6; sample++) {
+            int j = max(0, min(count, v + pick(27) - 13));
+            int d = bounds[j];
+            if (d >= a && d <= b)
+              continue;
+            double cost = edgeCost(d - 1, a) + edgeCost(b - 1, d) -
+                          edgeCost(d - 1, d) + 500 * u(rng);
+            if (cost < bestcost) {
+              gap = d;
+              bestcost = cost;
+            }
           }
-          j += dir;
         }
+        if (gap < 0)
+          continue;
       } else {
-        int j = v + pick(11) - 5;
-        if (j >= 0 && j < int(bounds.size()))
-          gap = bounds[j];
-      }
-      if (gap < 0 || (a <= gap && gap <= b))
-        continue;
-      if (pick(3) == 0) {
-        if (pick(2))
-          a += pick(b - a);
-        else
-          b -= pick(b - a);
+        if (mode < 4) {
+          int dir = pick(2) ? 1 : -1;
+          int j = v + dir;
+          int skip = pick(3) == 0 ? 1 : 0;
+          while (j >= 0 && j + 1 < int(bounds.size()) &&
+                 abs(bounds[j] - a) < 750) {
+            if (z[bounds[j]] == z[a] && skip-- == 0) {
+              gap = pick(2) ? bounds[j] : bounds[j + 1];
+              if (pick(3) == 0)
+                gap = bounds[j] + pick(bounds[j + 1] - bounds[j] + 1);
+              break;
+            }
+            j += dir;
+          }
+        } else {
+          int j = v + pick(11) - 5;
+          if (j >= 0 && j < int(bounds.size()))
+            gap = bounds[j];
+        }
+        if (gap < 0 || (a <= gap && gap <= b))
+          continue;
+        if (pick(3) == 0) {
+          if (pick(2))
+            a += pick(b - a);
+          else
+            b -= pick(b - a);
+        }
       }
       // Moving a visit earlier pulls in any missing mandatory pickups
       // and prerequisites. A delay also delays dependent actions. The
@@ -1044,6 +1145,22 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
           if ((mark[i] == step) == move)
             x[p++] = cur[i];
       }
+    } else if (transfers) {
+      // Swap two nearby groups of visits while retaining the actions
+      // between them. The full replay rejects inverted dependencies.
+      int j = min(count - 1, max(0, v + pick(13) - 6));
+      if (j <= v)
+        continue;
+      int end = min(count, j + 1 + pick(3));
+      int mid = min(j, v + 1 + pick(3));
+      x = cur;
+      int p = a;
+      for (int i = bounds[j]; i < bounds[end]; i++)
+        x[p++] = cur[i];
+      for (int i = bounds[mid]; i < bounds[j]; i++)
+        x[p++] = cur[i];
+      for (int i = a; i < bounds[mid]; i++)
+        x[p++] = cur[i];
     } else {
       if (mode == 6) {
         int j = v + 1 + pick(4);
@@ -1063,15 +1180,18 @@ static void visits(VI &path, int limit, int rounds, mt19937 &rng,
     }
     if (x == cur)
       continue;
-    Ev r = eval(x, trial, false);
-    if (r.T >= 1e11 || r.fights > limit)
+    Ev r = eval(x, trial, false, 1e18, transfers);
+    const bool partial = goal.xpPenalty > 0 && r.why == 11 && r.missingXP > 0 &&
+                         r.missingXP < 3000;
+    if ((!partial && r.T >= 1e11) || r.fights > limit)
       continue;
-    double value = goal(r);
+    double value = price(r);
     if (value < score || u(rng) < exp((score - value) / temp)) {
       cur.swap(x);
+      e = r;
       score = value;
       refresh();
-      if (score < best - 0.01) {
+      if (!partial && score < best - 0.01) {
         best = score;
         path = cur;
       }
@@ -1185,7 +1305,7 @@ static void windows(VI &path, int limit, int rounds, mt19937 &rng,
 
 // A bind placed for the old visit order can be redundant or displaced.
 // Try dropping it or binding at another nearby inn with full cooldowns.
-static void bindSweep(VI &path) {
+static void bindSweep(VI &path, bool exchange = false) {
   Wk state;
   Ev start = eval(path, state, false);
   double best = start.T;
@@ -1200,15 +1320,33 @@ static void bindSweep(VI &path) {
       }
     };
     int count = 0;
+    double weak = 1e18;
+    int remove = -1;
     for (int i = 0; i < int(base.size()); i++)
       if ((base[i] >> 4) >= nQ) {
         count++;
         VI t = base;
         t.erase(t.begin() + i);
-        consider(t);
+        Ev e = eval(t, state, false, weak);
+        if (e.T < weak) {
+          remove = i;
+          weak = e.T;
+        }
+        if (e.T < cost) {
+          winner = t;
+          cost = e.T;
+        }
       }
+    // At capacity the cheapest removal may lose time on its own.
+    // Try replacing it before rejecting the pair.
+    if (exchange && count == 20 && remove >= 0) {
+      base.erase(base.begin() + remove);
+      count--;
+    }
     if (count < 20) {
       for (int i = 1; i < int(base.size()); i++) {
+        if (exchange && ((base[i - 1] >> 4) >= nQ || (base[i] >> 4) >= nQ))
+          continue;
         int a = apt(base[i - 1]), b = apt(base[i]);
         for (int k = 0; k < int(inns.size()); k++) {
           int inn = inns[k];
@@ -1245,7 +1383,8 @@ int main(int argc, char **argv) {
     else if (name == "pace")
       pass = Pass::Pace;
     else if (name == "join" || name == "consolidate" || name == "explore" ||
-             name == "windows" || name == "settle") {
+             name == "windows" || name == "settle" || name == "transfers" ||
+             name == "connections") {
       refine = name;
       if (name != "join")
         CAP = 19;
@@ -1778,6 +1917,15 @@ int main(int argc, char **argv) {
       windows(B, maxFights, 16000, r, goal);
       if (argc == 5)
         bindSweep(B);
+    }
+    if (refine == "transfers" || refine == "connections") {
+      const bool first = refine == "transfers";
+      VisitScore goal = first ? VisitScore{100, 675, 0.5, 0.7, 0.25, 1.2}
+                              : VisitScore{45, 730, 0.65, 0.4, 0.2};
+      visits(B, maxFights, iterations, r, goal);
+      windows(B, maxFights, first ? 8000 : 16000, r, {0, 600, 0.6});
+      if (!first && argc == 5)
+        bindSweep(B, true);
     }
     writeOrder(B, "sequence");
     return 0;

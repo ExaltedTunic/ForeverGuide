@@ -1,5 +1,5 @@
 -- A low-value prerequisite may only earn bridge credit once a sibling
--- requirement is satisfied. Delay its pickup, never advance a reward.
+-- requirement is satisfied. Keep its objectives and reward after the pickup.
 local M = dofile("tools/journey_model.lua")
 local json = dofile("tools/dkjson.lua")
 local fg = M.load()
@@ -49,10 +49,22 @@ local function defer(i, id)
     if b.questId == id and b.reason == "low XP joint prerequisite, no bridge credit" then
       for j=i+1,#rows do
         local r = rows[j]
-        if r.id == id then return end
         if r.k == 9 and siblings[r.id] then
-          local pickup = table.remove(rows, i)
-          table.insert(rows, j, pickup)
+          -- A short quest can already have its entire sequence ahead of
+          -- this sibling. Move just that sequence, preserving the order
+          -- of the intervening work and any remaining steps after j.
+          local deferred, write = {}, i
+          for pos=i,j do
+            local action = rows[pos]
+            if action.id == id then
+              deferred[#deferred+1] = action
+            else
+              rows[write], write = action, write+1
+            end
+          end
+          for offset, action in ipairs(deferred) do
+            rows[write+offset-1] = action
+          end
           return true
         end
       end
@@ -62,7 +74,14 @@ end
 
 for i=1,#rows do
   local r = rows[i]
-  while r.id ~= 0 and r.k == 0 and defer(i, r.id) do r = rows[i] end
+  -- Two low-value siblings can each require the other. Break the
+  -- cycle and let the strict replay reject an unexecutable order.
+  local moved
+  while r.id ~= 0 and r.k == 0 and not (moved and moved[r.id]) and defer(i, r.id) do
+    moved = moved or {}
+    moved[r.id] = true
+    r = rows[i]
+  end
   if r.id ~= 0 then assert(M.applyQuestAction(s, assert(steps[16*r.id+r.k]))) end
   print(r.id.." "..r.k)
 end

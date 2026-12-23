@@ -404,9 +404,10 @@ local Tuning = {
   liveBridgeDiscounts = { 0.6, 0.36, 0.216, 0.1296, 0.07776, 0.046656 },
 
   -- Zone lethality gating for overland transit (TravelRouter): crossing
-  -- a zone border into, or walking between transit hubs inside, a zone
-  -- whose compiled zone_min_levels exceeds travellerLevel + margin pays
-  -- a steep corpse-run penalty. Flights passing overhead are unaffected.
+  -- a border, walking between hubs, or leaving a transport landing on
+  -- foot for a distant destination in a zone above travellerLevel +
+  -- margin incurs a risk penalty. Transfers through the landing and
+  -- flights passing overhead are unaffected.
   lethalZoneLevelMargin = 6,
   lethalZonePenaltySeconds = 1800,
   lethalZoneExtraSecondsPerLevel = 120,

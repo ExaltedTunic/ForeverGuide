@@ -169,6 +169,34 @@ class CompactionTests(unittest.TestCase):
                     self.check()
                 self.trial = original
 
+    def test_transfer_passes_preserve_binds_and_feed_each_other(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            saved = root / "previous.order"
+            saved.write_text("1 0\n0 -2\n1 9\n")
+            world = root / "world"
+            world.write_text("GRAPH\nROUTE 1\n2 9\n")
+            args = SimpleNamespace(transfers_only=True, seed=9, iterations=None, no_binds=False)
+            calls = []
+
+            def run(folder, program, *argv, output=None):
+                if output is not None:
+                    self.assertEqual(argv[0], "tools/itinerary_bridges.lua")
+                    output.write_bytes((folder / "sequence").read_bytes())
+                    return
+                calls.append(argv)
+                self.assertEqual(world.read_text(), "GRAPH\nROUTE 3\n1 0\n0 -%d\n1 9\n"
+                                 % (len(calls) + 1))
+                (folder / "sequence").write_text("1 0\n0 -%d\n1 9\n" % (len(calls) + 2))
+
+            with mock.patch.object(itinerary, "prepare_search", return_value=("search", world)), \
+                    mock.patch.object(itinerary, "run", side_effect=run):
+                choices = itinerary.compact(root, args, root / "seed", saved)
+            self.assertEqual(calls, [("60", "135000", "43", "transfers"),
+                                     ("60", "90000", "84", "connections")])
+            self.assertEqual([p.stem for p in choices], ["connections", "transfers"])
+            self.assertEqual(saved.read_text(), "1 0\n0 -2\n1 9\n")
+
     def test_rejected_proposals_restore_validated_lua(self):
         # Neither an incomplete simulation nor a slower result may replace
         # the verified control, even when the compiler wrote new advice.
