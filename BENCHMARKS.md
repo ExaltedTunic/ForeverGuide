@@ -923,3 +923,58 @@ python3 tools/itinerary.py --target 60 --baseline prior60.json --start-order pre
 The three passes run 95,000, 80,000 and 96,000 proposals with seeds 113, 34 and 67. The reference order is used only after the routes have been selected. Both searches reproduced their final orders byte for byte.
 
 Camps are optional. Both builds reproduced the full strict report on a second run. Enabling camps at 60 seconds per kill on each build produced identical actions, travel, milestones and finish times with zero camps. The budget allows one second per 19 seconds away from camp, up to ten minutes per level including travel. The historical 60-second camp control for reconstructing the old quest pool is isolated in the simulator. A separate level 59 test with 720 XP left and no eligible quests paid 86 seconds of travel and three 60-second kills to reach 60. The same offer was rejected with one second less than its full cost available. The dungeon test checks a Scholomance pickup, saved mode and quest directions. Dungeon clearing time, group formation and dungeon XP remain unmeasured.
+
+## Optional quest replacements in 0.6.4
+
+### What the nine hours measure
+
+The older **9:01:54** excess is the difference in cross-zone time for a filtered, fixed-level order of 428 common quests. All flights are available and hearths are disabled. At 152 zone changes versus 114, the extra 38 changes account for 4:04:02 at the reference average. The remaining 4:57:52 reflects longer mean prices, about 8:23 per crossing versus 6:25. This accounting depends on which average is used.
+
+Repricing only shared actions can turn a whole series of stops into a single direct leg. The comparator now counts crossings with one or more omitted quest actions between endpoints. For the reference, positions come from the parsed stream of completed quests before intersection. For ForeverGuide, they come from the full quest action list. These positions do not include every instruction, flight or bind.
+
+| Origin of matched crossing | RestedXP | ForeverGuide 0.6.3 | Time difference |
+| --- | ---: | ---: | ---: |
+| Consecutive quest actions | 24 in 2:08:36 | 19 in 1:49:25 | −0:19:10 |
+| Intervening quest actions removed | 90 in 10:03:30 | 133 in 19:24:35 | +9:21:04 |
+| All | 114 in 12:12:06 | 152 in 21:14:00 | +9:01:54 |
+
+The gap is concentrated in legs created by filtering. The intervening trips still cost time and can earn XP or unlock later work. Neither row establishes a live speed advantage. Removing a quest changes the comparison set, so we keep this diagnostic on the original workload and measure replacements by elapsed time to 60.
+
+### Full campaign and kill pace
+
+Strict solo Night Elf Hunter, 1x, unrested, Classic quest combat and extended terrain `389fb0b45fc8e6ae`. The timed runs include walking to the camp. The only new combat is the listed optional kills. All original quest fights retain their model price of 20 seconds each. The 30- and 60-second prices test slower **extra** kills including respawns and recovery. They do not change character-wide combat speed. The reference archive was excluded from optimization.
+
+| Extra kill pace | Extra kills | Camp time | Share | Level 60 | Saved | Quest-zone changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 0 | 0:00:00 | 0% | 106:46:08 | — | 276 |
+| 20 s | 58 | 0:20:30 | 0.322% | **106:01:26** | **0:44:43** | 271 |
+| 30 s | 23 | 0:12:40 | 0.199% | 106:15:06 | 0:31:02 | 273 |
+| 60 s | 10 | 0:11:10 | 0.175% | 106:21:59 | 0:24:09 | 273 |
+
+Times are rounded independently. At 20 seconds, travel falls from 64:59:16 to 63:58:21. The first quest leg of each new zone totals 27:29:41, down from 28:09:06. Physical transitions fall from 507 to 498. The guide turns in 1,330 quests with 5,133 quest fights versus 1,337 with 5,134. The optional kills pay for actual XP, including the combat XP lost with omitted objectives. No reward, completion, item, flight unlock or quest progress is credited for a camp.
+
+The 30-second strict run repeated the same quest actions and clock. The 60-second strict trial included an eighth offer that was already too expensive at that pace. The final seven-offer router replay reproduced its time and action counts. A further strict run with camps disabled checks that the original route still works. On the public-input terrain `d416850fbd81891f`, the 30-second run used three camps, 25 fights and 12:58 including approaches. It saved **18:11**, finishing at 106:47:22 with 274 quest-zone changes and 501 transitions. The same rules found different eligible trips on that build.
+
+### Where the payoff flattens
+
+These additional runs replay the order with the simulator and router at 20 seconds per kill. A separate absolute budget rejects a camp if it would no longer fit. The ordinary 5% and ten-minute limits always apply. This is a sensitivity test of the selected offers. It does not exhaust all possible combinations.
+
+| Extra budget | Time actually used | Kills | Saved through 60 |
+| --- | ---: | ---: | ---: |
+| 5 minutes | 4:30 | 10 | 30:49 |
+| 10 minutes | 8:50 | 23 | 34:52 |
+| 15 minutes | 14:10 | 39 | 39:21 |
+| Session limits only | 20:30 | 58 | 44:43 |
+
+The first 4:30 captured about 69% of the best measured saving. At level 50, four Skeletal Flayers in Western Plaguelands cover 1,050 XP from An Orphan Looking for a Home. That one change in isolation saved 15:42 at 20 seconds. A level 59 alternative replacing quest 6024 passed an isolated test but raised the combined time from 106:01:26 to 106:10:31. The search now checks marginal savings after earlier trades and drops that offer. At 30 seconds, a ten-minute ceiling performed worse than a five-minute ceiling because it spent the budget before a more valuable trip.
+
+### How to reproduce
+
+Start from the matching 0.6.3 validated order and prior campaign baseline. The normal optimizer retains all original quest actions. The optional step tests independent, unaccepted quests against nearby outdoor camps. It excludes required prerequisites and shared unfinished kill or drop objectives, and tests whole-trip savings through 60. The replay keeps at most one offer per level. The live quote requires at least 60 seconds of projected savings and 25% of the camp cost in savings. The guide uses real XP and a deadline for each offer.
+
+```sh
+python3 tools/itinerary.py --target 60 --baseline prior60.json --order validated.order --camp-pace 30
+lua tools/itinerary_camps.lua build/itinerary/NightElfHunter/60/quest-only.json --sweep 20/0 20/300 20/600 20/900 20/19200 25/19200 30/19200 60/19200
+```
+
+Each sweep input gives seconds per kill and the total additional budget in seconds. The sweep checks the model and travel consequences. Only the separate strict runs exercise the full addon. The two builds use the same rules and separate local game data. The camp list has limited coverage and the search starts at 41. These results do not establish a universal optimum, a live finish time or a new RestedXP margin. Crowding, XP sharing, rested bonuses and incomplete kills can change the result.

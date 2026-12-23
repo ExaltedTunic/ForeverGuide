@@ -75,11 +75,13 @@ See [offline route analysis](BENCHMARKS.md#offline-route-analysis) for the trip 
 
 ### Optional solo camps
 
-From level 41, you can ask the guide to compare quest trips with staying at a mob camp until the next level. Measure how many seconds you spend per kill, including movement between enemies, respawns and recovery. For example, if you earn 10 kills in 10 minutes, enter `/fg camps 60`. Use `/fg camps off` to resume quest-only routing. The setting lasts until logout or a UI reload.
+Questing remains the default. Starting at level 41, type `/fg camps 30` if you average 30 seconds per kill including recovery, respawns and movement between enemies. Use your own measured pace in seconds, from 20 to 600. Disable with `/fg camps off`. The setting ends on logout or UI reload. Leave it off if an area is crowded or unsafe.
 
-Camp suggestions are off by default. The guide budgets one second for every 19 seconds of session time outside a camp. That limits camp guidance to 5% of elapsed time since the guide started, with a second limit of 10 minutes per level. The approach, fighting and downtime all count. A suggestion requires enough time for the whole trip to the next level. Turning the setting off and on preserves the balance. Reloading starts a new session with zero credit. The guide cannot limit time you spend fighting on your own.
+* On an itinerary with optional replacements, the guide can offer a few kills near your current stop in exchange for skipping a later quest trip. It shows the target, location, missing XP and quest name. The pickup stays in the itinerary until your XP increases enough. Stopping early restores the quest route. Once earned, the omission is saved for this itinerary. You can still take the quest yourself. The guide never abandons a quest or marks it completed.
+* Outside the itinerary the guide can suggest finishing a level at a camp with a trusted empty quest log. An active group, pins or dungeon plans suspend camp suggestions. The guide never performs combat.
+* Guidance earns one second for every 19 seconds of elapsed session time away from camps. That limits it to 5% of tracked time and at most 10 minutes per level, including approach, fighting and downtime. Toggling preserves the balance. A new session starts at zero. Time you spend fighting on your own is outside this budget.
 
-The guide compares your camp pace against the better XP rate from the first quest alone or its chain, including time spent on follow-ups. The guide displays the target, coordinates and XP remaining. It waits for actual XP updates. It never performs combat. Camps need the map exports, a trusted empty quest log and confirmed solo play. They pause in a group and respect pins. Leave the feature off if local mobs are crowded, dangerous or inaccessible.
+To build the optional stops locally, add `--camp-pace 30` to the level 60 itinerary command. This runs an additional strict test at that pace before installation. The default quest-only route still works. See [camp benchmarks and limits](BENCHMARKS.md#optional-quest-replacements-in-064).
 
 ### Optional dungeon quests
 
@@ -145,6 +147,7 @@ lua tools/test_field_sweep.lua
 lua tools/test_local_returns.lua
 lua tools/test_trip_gaps.lua
 lua tools/test_camps.lua
+lua tools/test_camp_exchanges.lua
 lua tools/test_dungeon_option.lua
 lua tools/test_terrain.lua
 ```

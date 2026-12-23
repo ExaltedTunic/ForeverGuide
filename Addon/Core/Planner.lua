@@ -20946,8 +20946,15 @@ function Planner.Plan(snapshot, frontier, data, tuning)
         plannedHearthAnchorSig=snapshotHearthAnchorSig(snapshot),
         currentStep=step, nextSteps={}, why=step.why, excluded={}, cleanupCandidates={},
         fpDetour=FG.Itinerary.Flight(prepared, tuning, flightNodesInZone(travel.nodes, player.zoneId)),
-        itinerary={key=choice.key, index=choice.index, selected=choice.selected},
+        itinerary={key=choice.key, index=choice.index, selected=choice.selected, replaced=choice.replaced},
       }
+      local camp = choice.camp
+      if camp then
+        h.currentStep, h.fpDetour, h.camp = nil, nil, camp
+        h.why = string.format("%s (%.1f, %.1f). Earn %d XP here to skip %s. /fg camps off keeps the quest.",
+          camp.targetName, camp.x, camp.y, camp.xpNeeded, quests[camp.replaces].name)
+        h.grindAdvice = {kind="camp", xpNeeded=camp.xpNeeded, reason=h.why}
+      end
       h.planHash = Planner.HashHorizon(h)
       return h
     end

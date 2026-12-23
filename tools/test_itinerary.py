@@ -233,3 +233,45 @@ class CompactionTests(unittest.TestCase):
             self.assertEqual(order, start)
             self.assertEqual(report, self.base)
             self.assertEqual(live.read_text(), start.name)
+
+
+class ExchangeTests(unittest.TestCase):
+    def setUp(self):
+        self.base = report()
+        self.base.update(level=60, targetLevel=60, targetSeconds=2000, completedQuests=2,
+                         travelSeconds=1200, questZoneChanges=7, zoneTransitions=10,
+                         riskPenaltySeconds=0, milestones={"41": 1000}, peakLog=2,
+                         itinerary=dict(binds=[dict(index=2, name="Inn")]))
+        self.base["actions"].extend([dict(a, questId=2) for a in self.base["actions"]])
+        self.trial = copy.deepcopy(self.base)
+        visits = [dict(replaces=1, level=52, xp=300, xpNeeded=550, fights=2,
+                       seconds=30, chargedSeconds=70)]
+        self.trial.update(targetSeconds=1800, travelSeconds=900, completedQuests=1,
+                          observations=dict(campSeconds=30), actions=self.base["actions"][2:],
+                          itinerary=dict(binds=[dict(index=0, name="Inn")], repairs=0, actions=2),
+                          camps=dict(visits=visits, chargedSeconds=70, fights=2, xp=600, seconds=60))
+
+    def test_paid_exchange(self):
+        itinerary.validate_exchanges(self.base, self.trial, 30)
+        with self.assertRaisesRegex(ValueError, "more camp fights"):
+            itinerary.validate(dict(self.base, observations=self.trial["observations"]), self.trial, None)
+
+    def test_unearned_or_unaffordable(self):
+        for key, value in (("replaces", 99), ("replaces", 2), ("chargedSeconds", 59),
+                           ("xpNeeded", 601), ("seconds", 20), ("xpNeeded", 300)):
+            trial = copy.deepcopy(self.trial)
+            trial["camps"]["visits"][0][key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                itinerary.validate_exchanges(self.base, trial, 30)
+        self.trial["targetSeconds"] = 1399
+        with self.assertRaisesRegex(ValueError, "outside budget"):
+            itinerary.validate_exchanges(self.base, self.trial, 30)
+
+    def test_no_regression_or_changed_binds(self):
+        for key, value in (("travelSeconds", 1300), ("questZoneChanges", 8), ("zoneTransitions", 11),
+                           ("riskPenaltySeconds", 1), ("targetSeconds", 2000), ("level", 59)):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                itinerary.validate_exchanges(self.base, dict(self.trial, **{key: value}), 30)
+        self.trial["itinerary"]["binds"][0]["index"] = 2
+        with self.assertRaisesRegex(ValueError, "bind"):
+            itinerary.validate_exchanges(self.base, self.trial, 30)

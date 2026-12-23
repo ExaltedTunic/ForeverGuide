@@ -55,7 +55,9 @@ for i,report in ipairs(reports) do
   local from = state.home
   local row = {within=0,cross=0,changes=0,actions=0,byZone={}}
   local zones = {}
-  for _,a in ipairs(report.actions) do
+  local previous = 0
+  row.filteredChanges, row.filteredCross = 0, 0
+  for index,a in ipairs(report.actions) do
     if common[a.questId] then
       local time, _, fx, risk = fg.TravelRouter.PriceLeg(from,a,snap,fg.Data,fg.Tuning)
       assert(time and not fx,"unpriced leg or unmodeled shortcut")
@@ -71,6 +73,12 @@ for i,report in ipairs(reports) do
       end
       local elapsed = time - (risk or 0)
       row[slot], zone[slot] = row[slot]+elapsed, zone[slot]+elapsed
+      local position = a.sourcePosition or index
+      if slot == "cross" and position > previous+1 then
+        row.filteredChanges = row.filteredChanges + 1
+        row.filteredCross = row.filteredCross + elapsed
+      end
+      previous = position
       if slot == "cross" then
         row.changes, zone.changes = row.changes+1, zone.changes+1
       end

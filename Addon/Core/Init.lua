@@ -1187,11 +1187,11 @@ local function commitCandidate(candidate, now, switchKind)
   end
   Init.committedHorizon = candidate
   Init.campUntil = candidate.camp and pricedSnap and pricedSnap.campBudget
-    and pricedSnap.timeSeconds + pricedSnap.campBudget or nil
+    and math.min(pricedSnap.timeSeconds + pricedSnap.campBudget, candidate.camp.deadline or math.huge) or nil
   if candidate.itinerary then
     local cursor = candidate.itinerary
     local old = ForeverGuideCharDB.itinerary or {}
-    ForeverGuideCharDB.itinerary = {key=cursor.key, index=cursor.index,
+    ForeverGuideCharDB.itinerary = {key=cursor.key, index=cursor.index, replaced=cursor.replaced,
       skip=old.key == cursor.key and old.skip or nil}
   end
   Init.challengerHash = nil
@@ -2506,6 +2506,9 @@ local function recomputeInner(forceHard)
   -- scheduleRecompute upgrades.
   if not forceHard and prevSnap ~= nil
       and snap.campSeconds == prevSnap.campSeconds
+      -- A single kill can pay for a trip inside one normal XP bucket.
+      and not (Init.committedHorizon and Init.committedHorizon.camp
+        and snap.player.xp ~= prevSnap.player.xp)
       and snap.stateVersion == prevSnap.stateVersion
       and Init.lastBuiltStateVersion == snap.stateVersion
       and Init.committedHorizon ~= nil
@@ -2847,7 +2850,8 @@ local function recomputeInner(forceHard)
     -- untouched: once a horizon exists, a transient bogus read
     -- cannot strand an already-guided player.
   elseif Init.committedHorizon == nil or forceCommit
-      or (Init.committedHorizon.itinerary and Init.committedHorizon.currentStep.stepKind == "Bind"
+      or (Init.committedHorizon.itinerary and Init.committedHorizon.currentStep
+        and Init.committedHorizon.currentStep.stepKind == "Bind"
         and (not candidate.itinerary or candidate.itinerary.selected ~= Init.committedHorizon.itinerary.selected)) then
     requestCommit(candidate, now, nil)
     Init.pendingProposal = nil
@@ -3680,8 +3684,8 @@ function Init.ToggleSkip(qid)
   ensureSavedVars()
   if qid == 0 then
     local h = Init.committedHorizon
-    if h and h.itinerary and h.currentStep.stepKind == "Bind" then
-      ForeverGuideCharDB.itinerary = {key=h.itinerary.key, index=h.itinerary.index, skip=h.itinerary.selected}
+    if h and h.itinerary and h.currentStep and h.currentStep.stepKind == "Bind" then
+      ForeverGuideCharDB.itinerary = {key=h.itinerary.key, index=h.itinerary.index, replaced=h.itinerary.replaced, skip=h.itinerary.selected}
       Init.Recompute(true)
     end
     return

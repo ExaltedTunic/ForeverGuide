@@ -27,7 +27,7 @@ end
 
 -- Index once per world (including the faction and observation view).
 local world, levels
-local function targets(data, level)
+function Camps.Targets(data, level)
   if world ~= data then
     world, levels = data, {}
     for _, id in ipairs(data.manifest.camp_targets or {}) do
@@ -101,7 +101,7 @@ function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
   local view = {player=p, flightPaths=s.flightPaths, knownSpells=s.knownSpells,
     hearthAvailable=false}
   local best
-  for _, c in ipairs(targets(data, p.level)) do
+  for _, c in ipairs(Camps.Targets(data, p.level)) do
     local xp = FG.Eligibility.SoloKillXp(p.level, c.mob)
     local count = math.ceil(left / xp)
     local work = count * seconds
@@ -139,6 +139,60 @@ function Camps.Choose(s, data, tuning, facts, steps, excluded, factsSig)
     end
   end
   return best
+end
+
+function Camps.Overlaps(entries, quests, npc, complete)
+  -- An unfinished kill or drop objective already pays for these fights.
+  for id, entry in pairs(entries) do
+    local active = quests[id]
+    if not active then return true end
+    for k, other in ipairs(active.objectives or {}) do
+      if other.target_npc_id == npc and not complete(entry, other, k) then return true end
+    end
+  end
+  return false
+end
+
+-- These trips were replayed offline against this exact itinerary. Earn the
+-- replacement XP *before* omitting a pickup. A partial camp leaves it intact.
+function Camps.Exchange(ctx, tuning, offer, held, complete)
+  local s, p = ctx.snapshot, ctx.player
+  local seconds = s.campSeconds
+  if not seconds or seconds < tuning.objectiveSecondsPerKill or seconds > 600
+      or s.campFallbackOnly or not s.campBudget or p.level ~= offer.level
+      or not p.xp or not p.xpMax or p.inInstance or s.partner
+      or ctx.logMap[offer.quest] or ctx.completedSet[offer.quest]
+      or (s.skippedStops or {})[offer.quest] then return end
+  local data = FG.Data
+  local q = data.quests[offer.source]
+  local o = q and q.objectives[offer.index]
+  if not o or o.kind ~= "kill" or q.is_group or q.dungeon_id or not o.target_npc_id
+      or (o.camp_spawns or 0) < 5 or o.zone_id ~= p.zoneId or not o.x or not o.y
+      or not o.mob_min_level or not o.mob_max_level or o.mob_max_level > p.level + 1
+      or o.mob_min_level < p.level - 3 or q.faction ~= "Both" and q.faction ~= p.faction then return end
+  if Camps.Overlaps(ctx.logMap, ctx.quests, o.target_npc_id, complete) then return end
+  local goal = held and held.goal or p.xp + offer.earn
+  local needed = goal - p.xp
+  local xp = FG.Eligibility.SoloKillXp(p.level, o.mob_min_level)
+  if needed <= 0 or xp <= 0 then return end
+  local fights = math.ceil(needed / xp)
+  if p.xp + fights * xp >= p.xpMax or fights * seconds > s.campBudget then return end
+  local loc = {zoneId=o.zone_id,x=o.x,y=o.y}
+  local cost, mode, effect, risk = FG.TravelRouter.PriceLeg(p, loc,
+    {player=p, flightPaths=s.flightPaths, knownSpells=s.knownSpells, hearthAvailable=false}, data, tuning)
+  if not cost or mode ~= "ground" or effect or (risk or 0) > 0
+      or (not held and cost > offer.approach + 15) then return end
+  local total = cost + fights * seconds
+  if total > s.campBudget or offer.gross < total + math.max(60, total * 0.25) then return end
+  -- Waiting on respawns must not extend the opportunity on every replan.
+  local deadline = held and held.deadline
+  if not deadline and s.timeSeconds then
+    deadline = s.timeSeconds + math.min(s.campBudget, offer.gross - 60, offer.gross * 0.8)
+  end
+  if deadline and s.timeSeconds >= deadline then return end
+  return {source=offer.source, index=offer.index, replaces=offer.quest, goal=goal, deadline=deadline,
+    level=p.level, zoneId=loc.zoneId, x=loc.x, y=loc.y, targetName=o.target_npc_name,
+    travelMethod=mode, total=total, xp=xp, xpNeeded=needed, fights=fights, seconds=seconds}
 end
 
 -- Activity data also includes raids, battlegrounds and the tram. Offer

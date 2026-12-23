@@ -197,6 +197,10 @@ def main():
     rows, stats = events(bodies, tags, completed_in)
     reports = [json.loads(p.read_bytes()) for p in args.replays]
     actions, stats["overCapacityRemoved"] = match(rows, reports)
+    # Keep a position in the complete parsed quest stream so the comparison
+    # can count legs that only became adjacent after filtering.
+    positions = {pair: i for i, pair in enumerate(rows, 1)}
+    actions = [dict(a, sourcePosition=positions[key_of(a)]) for a in actions]
     used = {completed_in[a["questId"]] for a in actions}
     stats["representedChapters"] = len(used)
     stats["lastMatchedChapter"] = max(used, default=0)

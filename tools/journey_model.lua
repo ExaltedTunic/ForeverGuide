@@ -520,14 +520,21 @@ end
 function Model.applyCamp(state, camp, route)
   local p = state.player
   if not camp or not state.observations or state.observations.campSeconds ~= camp.seconds
-      or #state.log > 0 or camp.level ~= p.level or not p.xpMax or p.xpMax - p.xp ~= camp.xpNeeded
+      or camp.level ~= p.level or not p.xpMax or camp.xpNeeded <= 0
+      or (not camp.replaces and (#state.log > 0 or p.xpMax - p.xp ~= camp.xpNeeded))
+      or (camp.replaces and (camp.goal ~= p.xp + camp.xpNeeded or state.held[camp.replaces]
+        or state.completed[camp.replaces] or p.xp + camp.xp * camp.fights >= p.xpMax))
       or camp.xp <= 0 or camp.fights ~= math.ceil(camp.xpNeeded / camp.xp)
       or not route or (route.method ~= "ground" and route.method ~= "flight")
       or (route.penaltySeconds or 0) > 0 then return false end
   local paid = camp.fights * camp.seconds + route.totalSeconds
   local spent = state.camps and state.camps.chargedSeconds or 0
+  local levelTime = 0
+  for _, prev in ipairs(state.camps and state.camps.visits or {}) do
+    if prev.level == p.level then levelTime = levelTime + prev.chargedSeconds end
+  end
   if not state.observations.legacyCampControl
-      and (paid > 600 or 20 * (spent + paid) > state.now + paid + 1e-6) then return false end
+      and (paid + levelTime > 600 or 20 * (spent + paid) > state.now + paid + 1e-6) then return false end
   local q = state.fg.Data.quests[camp.source]
   local o = q and q.objectives[camp.index]
   if not o or not o.camp_spawns or o.zone_id ~= camp.zoneId or o.x ~= camp.x or o.y ~= camp.y
@@ -536,6 +543,7 @@ function Model.applyCamp(state, camp, route)
   p.zoneId, p.x, p.y = camp.zoneId, camp.x, camp.y
   local log = state.camps or {fights=0, xp=0, seconds=0, visits={}}
   state.camps = log
+  camp.chargedSeconds = paid
   log.chargedSeconds = spent + paid
   log.visits[#log.visits+1] = camp
   log.fights = log.fights + camp.fights

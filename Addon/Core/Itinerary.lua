@@ -121,6 +121,18 @@ function Itinerary.Select(ctx, tuning, lifecycle, complete, kindFor)
   -- After a detour, price locally executable work before sending the player
   -- back. Never flip a valid lead just because they started walking to it.
   local prev = s.committedHorizon
+  local replaced = saved.key == plan.key and type(saved.replaced) == "table" and saved.replaced or nil
+  local held = prev and prev.itinerary and prev.itinerary.key == plan.key
+    and prev.itinerary.index == first and prev.camp
+  if held and held.replaces and p.level == held.level and p.xp and p.xp >= held.goal
+      and not ctx.logMap[held.replaces] then
+    -- Publish this change with the next horizon. Do not write a quest-log
+    -- fact or global skip, and always honor a pickup the player made.
+    local copy = {}
+    for id, value in pairs(replaced or {}) do copy[id] = value end
+    copy[held.replaces] = true
+    replaced = copy
+  end
   local last = prev and prev.itinerary and prev.currentStep
   local displaced = last and prev.itinerary.selected == first
     and (last.zoneId ~= p.zoneId or (FG.Distance.Yards(p.zoneId, last.x, last.y,
@@ -172,6 +184,7 @@ function Itinerary.Select(ctx, tuning, lifecycle, complete, kindFor)
       local phase = lifecycle(q, entry)
       local o = k ~= 0 and k ~= 9 and q.objectives[k]
       done = ctx.completedSet[id] or (s.skippedStops or {})[id]
+        or (replaced and replaced[id] and not entry)
         or (k == 0 and entry ~= nil)
         or (o and (phase == "ready" or complete(entry, o, k)))
       if not done and level < p.level-1 then return end
@@ -206,6 +219,15 @@ function Itinerary.Select(ctx, tuning, lifecycle, complete, kindFor)
       if action and consider(action, i) and not stalled and not localRepair then break end
       stalled = true
       if priced >= 4 then break end
+    end
+  end
+  if best then
+    best.replaced = replaced
+    local offer = plan.exchanges and plan.exchanges[first]
+    if offer and s.campSeconds and best.selected == first and not localRepair
+        and not (replaced and replaced[offer.quest])
+        and (not last or prev.itinerary.selected ~= first) then
+      best.camp = FG.Camps.Exchange(ctx, tuning, offer, held, complete)
     end
   end
   return best

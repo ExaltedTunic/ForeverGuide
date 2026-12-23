@@ -39,9 +39,11 @@ def run(root, *args, output=None):
             subprocess.run(args, cwd=root, stdout=out, check=True)
 
 
-def simulate(root, logs, character, level, name, campaign=False):
+def simulate(root, logs, character, level, name, campaign=False, *, pace=None):
     profile = {"character": character, "combat": "classic"}
-    if campaign:
+    if pace is not None:
+        profile["campSeconds"] = pace
+    elif campaign:
         profile["campSeconds"] = 60
         profile["legacyCampControl"] = True
     config = root / "profile.json"
@@ -56,8 +58,8 @@ def action_key(action):
     return action["questId"], 9 if action["kind"] == "TurnIn" else action["objectiveIndex"]
 
 
-def validate(base, trial, order):
-    """Compare actual published actions, never just the C++ estimate."""
+def validate_time(base, trial):
+    """Require successful, comparable strict runs with an elapsed-time saving."""
     for result in (base, trial):
         if (result["profile"] != "strict" or result.get("stall") or result.get("recoveries")
                 or result.get("coverage") or result["level"] != result["targetLevel"]
@@ -70,6 +72,11 @@ def validate(base, trial, order):
         raise ValueError("terrain changed")
     if trial["targetSeconds"] >= base["targetSeconds"]:
         raise ValueError("no elapsed time saving")
+
+
+def validate(base, trial, order):
+    """Compare actual published actions, never just the C++ estimate."""
+    validate_time(base, trial)
     if trial.get("camps", {}).get("fights", 0) > base.get("camps", {}).get("fights", 0):
         raise ValueError("more camp fights")
     if order is None:  # The ordinary planner owns the continuation.
@@ -285,6 +292,65 @@ def optimize_campaign(root, logs, args, base, source):
     return initial, control
 
 
+def validate_exchanges(base, trial, pace):
+    """Only earned, fully paid replacements may disappear from the quest order."""
+    visits = trial.get("camps", {}).get("visits", [])
+    if not visits or base.get("camps") or base["level"] != 60:
+        raise ValueError("expected a quest-only control and at least one exchange")
+    if trial["observations"] != dict(base["observations"], campSeconds=pace):
+        raise ValueError("camp pace or character inputs changed")
+    validate_time(base, dict(trial, observations=base["observations"]))
+    paid, omitted = Counter(), set()
+    fights = xp = 0
+    for visit in visits:
+        q = visit.get("replaces")
+        n = visit["fights"]
+        if (not q or q in omitted or n < 1 or visit["seconds"] != pace
+                or visit["chargedSeconds"] < n * pace
+                or not (n-1) * visit["xp"] < visit["xpNeeded"] <= n * visit["xp"]):
+            raise ValueError("unverified exchange")
+        paid[visit["level"]] += visit["chargedSeconds"]
+        omitted.add(q)
+        fights += n
+        xp += n * visit["xp"]
+    camps = trial["camps"]
+    if (max(paid.values()) > 600 or sum(paid.values()) * 20 > trial["targetSeconds"]
+            or abs(sum(paid.values()) - camps["chargedSeconds"]) > 0.001
+            or (fights, fights * pace, xp) != (camps["fights"], camps["seconds"], camps["xp"])):
+        raise ValueError("camp time or XP outside budget")
+    if not omitted <= {a["questId"] for a in base["actions"] if a["kind"] == "TurnIn"}:
+        raise ValueError("unknown replacement")
+    expected = [a for a in base["actions"] if a["questId"] not in omitted]
+    if (trial["actions"] != expected or trial["itinerary"]["actions"] != len(expected)
+            or trial["itinerary"]["repairs"] or trial["peakLog"] > 19
+            or trial["completedQuests"] != base["completedQuests"] - len(omitted)):
+        raise ValueError("unexpected quest order")
+    for key in ("travelSeconds", "questZoneChanges", "zoneTransitions", "riskPenaltySeconds"):
+        if trial[key] > base[key]:
+            raise ValueError("regression in " + key)
+    if (trial["combat"]["fights"] > base["combat"]["fights"]
+            or trial["milestones"]["41"] > base["milestones"]["41"]):
+        raise ValueError("extra quest fights or slower opening")
+    for a, b in zip(base["itinerary"]["binds"], trial["itinerary"]["binds"], strict=True):
+        index = sum(step["questId"] not in omitted for step in base["actions"][:a["index"]])
+        if dict(a, index=index) != b:
+            raise ValueError("changed hearth bind")
+
+
+def stage_exchanges(root, logs, control, pace):
+    source = logs / "quest-only.json"
+    source.write_text(json.dumps(control))
+    suffix = logs / "exchanges.lua"
+    run(root, LUA, "tools/itinerary_camps.lua", source, output=suffix)
+    with (root / LIVE).open("ab") as file:
+        file.write(suffix.read_bytes())
+    trial = simulate(root, logs, control["observations"]["character"], 60, "optional", pace=pace)
+    validate_exchanges(control, trial, pace)
+    print(f"Optional camps at {pace}s per kill saved "
+          f"{control['targetSeconds'] - trial['targetSeconds']:.0f}s "
+          f"with {trial['camps']['fights']} paid fights.")
+
+
 def build(root, args):
     logs = ROOT / "build" / "itinerary" / args.character / str(args.target)
     logs.mkdir(exist_ok=True, parents=True)
@@ -303,6 +369,8 @@ def build(root, args):
         order, trial = optimize_campaign(root, logs, args, base, source)
     else:
         order, base, trial = short_route(root, logs, args, args.target, args.order)
+    if args.camp_pace:
+        stage_exchanges(root, logs, trial, args.camp_pace)
     (logs / "validated.order").write_bytes(order.read_bytes())
     (root / LIVE).replace(ROOT / LIVE)
     print(f"Validated {args.character} through {args.target}. Saved "
@@ -320,6 +388,8 @@ def main():
                         help="run the two 0.6.2 transfer passes on an already compacted --start-order")
     parser.add_argument("--revisit", action="store_true",
                         help="only optimize repeated Wetlands, Western Plaguelands and Swamp of Sorrows visits")
+    parser.add_argument("--camp-pace", type=int, metavar="SECONDS",
+                        help="build optional pickup replacements and validate at this kill pace")
     parser.add_argument("--baseline", type=Path, help="matching prior strict level 60 report for the campaign")
     parser.add_argument("--refine", action="store_true", help="extra visit search for a short route")
     parser.add_argument("--iterations", type=int, help="override annealing iterations per search pass")
@@ -331,6 +401,8 @@ def main():
     if ((args.target != 60 and not 2 <= args.target <= 41)
             or (args.iterations is not None and args.iterations < 0)):
         parser.error("invalid level or search budget")
+    if args.camp_pace is not None and (args.target != 60 or not 20 <= args.camp_pace <= 600):
+        parser.error("--camp-pace requires --target 60 and 20 to 600 seconds per kill")
     if args.refine and (args.target == 60 or args.order):
         parser.error("--refine requires a new short search")
     if args.revisit and (not args.start_order or args.transfers_only):
